@@ -28,6 +28,7 @@
   </select>
   <button id="mute" class="alt">Sound: on</button>
   <button id="music" class="alt">Music: on</button>
+  <button id="tv" class="alt">Full screen</button>
   <button id="boardbtn" class="alt" aria-expanded="false">TiltaGo ▾</button>
   <div id="board" hidden>
     <button id="connect">Connect board</button>
@@ -188,7 +189,7 @@ function update(dt) {
   if (state !== 'play') return;
   clock += dt; safe = Math.max(0, safe - dt); me.face = Math.max(0, me.face - dt); banner.t -= dt;
   const inp = readInput();
-  const speed = 190;
+  const speed = inp.board ? 280 : 190;          // the board gets a higher top speed
   const ease = 1 - Math.exp(-dt * 8);
   let wantX = inp.x * speed, wantY = inp.y * speed;
   if (firstPerson) {                       // left/right turns you, forward/back moves you
@@ -568,6 +569,7 @@ async function connect() {
     $('status').textContent = 'Pick TILTAGO from the list…';
     device = await navigator.bluetooth.requestDevice({acceptAllDevices: true, optionalServices: [SERVICE]});
     device.addEventListener('gattserverdisconnected', () => {
+      boardState(false);
       raw = null; zero = null;
       $('status').textContent = 'Board disconnected. Open the TiltaGo menu to reconnect.';
     });
@@ -576,6 +578,7 @@ async function connect() {
     zero = null;
     motion.addEventListener('characteristicvaluechanged', onMotion);
     await motion.startNotifications();
+    boardState(true);
     $('status').textContent = 'Connected. Stand level, tap Zero, then Start.';
     try { await navigator.wakeLock.request('screen'); } catch {}
   } catch (err) {
@@ -600,12 +603,12 @@ function readInput() {
     y = (keys.has('ArrowDown') ? 1 : 0) - (keys.has('ArrowUp') ? 1 : 0);
   } else if (raw && zero) {                        // same lean directions as Comet Karts
     const a = angles(raw), deg = Math.PI / 180;
-    x = -clamp((a.x - zero.x) / (12 * deg)) * flip.x;
-    y = -clamp((a.y - zero.y) / (12 * deg)) * flip.y;
+    x = -clamp((a.x - zero.x) / (7 * deg)) * flip.x;    // 7° of lean = full speed
+    y = -clamp((a.y - zero.y) / (7 * deg)) * flip.y;
     if (Math.hypot(x, y) < .12) x = y = 0;         // small wobbles don't move you
   }
   const d = Math.max(1, Math.hypot(x, y));
-  return {x: x / d, y: y / d};
+  return {x: x / d, y: y / d, board: !stick && !keys.size && !!(raw && zero)};
 }
 const point = e => { const b = canvas.getBoundingClientRect(); return {x: e.clientX - b.left, y: e.clientY - b.top}; };
 canvas.onpointerdown = e => {
@@ -634,6 +637,9 @@ $('boardbtn').onclick = () => {
   $('boardbtn').setAttribute('aria-expanded', open); $('boardbtn').textContent = open ? 'TiltaGo ▴' : 'TiltaGo ▾';
 };
 $('connect').onclick = connect;
+$('tv').onclick = async () => {
+  try { document.fullscreenElement ? await document.exitFullscreen() : await document.documentElement.requestFullscreen(); } catch {}
+};
 $('zero').onclick = () => { if (raw) zero = angles(raw); $('status').textContent = 'Zeroed.'; };
 $('flipx').onclick = () => { flip.x *= -1; save('flip', flip); };
 $('flipy').onclick = () => { flip.y *= -1; save('flip', flip); };
@@ -668,6 +674,43 @@ document.getElementById('game').onchange = e => {
   const pick = e.target.value; e.target.value = '';
   location.href = pick === 'race' ? 'index.html' : 'space.html?game=' + pick;
 };
+</script>
+<script>
+// ---------- TiltaGo confirmation and full screen ----------
+(() => {
+  const css = document.createElement('style');
+  css.textContent = '#boardbtn.on{background:#7CFF6B!important;color:#0b0d26!important}#boardbtn.on::before{content:"✓ "}' +
+    '#toast{position:fixed;left:50%;top:40%;transform:translate(-50%,-50%);z-index:9;max-width:85vw;padding:18px 26px;border-radius:16px;background:#7CFF6B;color:#0b0d26;font:800 24px system-ui,sans-serif;text-align:center;box-shadow:0 6px 30px rgba(0,0,0,.5);pointer-events:none}' +
+    '#toast.bad{background:#ff8a80}#toast[hidden]{display:none}';
+  document.head.append(css);
+  const toast = document.createElement('div');
+  toast.id = 'toast'; toast.hidden = true; toast.setAttribute('role', 'status');
+  document.body.append(toast);
+  let ctx = null, timer = 0;
+  // Browsers only allow sound that starts from a tap, so get ready when Connect is tapped.
+  document.getElementById('connect').addEventListener('click', () => { try { ctx ||= new AudioContext(); ctx.resume(); } catch {} });
+  const chime = notes => {
+    let muted = false; try { muted = JSON.parse(localStorage.getItem('muted')); } catch {}
+    if (!ctx || muted) return;
+    notes.forEach((f, i) => {
+      const o = ctx.createOscillator(), v = ctx.createGain(), t = ctx.currentTime + i * .13;
+      o.type = 'triangle'; o.frequency.value = f; v.gain.setValueAtTime(.25, t); v.gain.exponentialRampToValueAtTime(.001, t + .3);
+      o.connect(v).connect(ctx.destination); o.start(t); o.stop(t + .3);
+    });
+  };
+  window.boardState = on => {
+    document.getElementById('boardbtn').classList.toggle('on', on);
+    toast.textContent = on ? '✅ TiltaGo connected!' : '⚠️ TiltaGo disconnected';
+    toast.className = on ? '' : 'bad'; toast.hidden = false;
+    chime(on ? [660, 880, 1320] : [440, 220]);
+    clearTimeout(timer); timer = setTimeout(() => toast.hidden = true, 2500);
+  };
+
+  // Full screen. Hidden on browsers that can't do it (some iPhones).
+  const full = document.getElementById('tv'), root = document.documentElement;
+  if (!root.requestFullscreen) full.hidden = true;
+  document.addEventListener('fullscreenchange', () => full.textContent = document.fullscreenElement ? 'Exit full screen' : 'Full screen');
+})();
 </script>
 </body>
 </html>

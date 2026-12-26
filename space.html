@@ -28,7 +28,7 @@
     <option value="maze">Space Maze</option>
     <option value="eat">Eat Everything!</option>
   </select>
-  <button id="tv" class="alt">TV mode</button>
+  <button id="tv" class="alt">Full screen</button>
   <button id="boardbtn" class="alt" aria-expanded="false">TiltaGo ▾</button>
   <div id="board" hidden>
     <button id="connect">Connect board</button>
@@ -154,6 +154,7 @@ async function connect() {
       acceptAllDevices: true, optionalServices: [SERVICE]   // show every device; pick TILTAGO
     });
     device.addEventListener('gattserverdisconnected', () => {
+      boardState(false);
       raw = null; zero = null; playing = false;
       $('status').textContent = 'Board disconnected. Open the TiltaGo menu to reconnect.';
     });
@@ -163,6 +164,7 @@ async function connect() {
     zero = null;
     motion.addEventListener('characteristicvaluechanged', onMotion);
     await motion.startNotifications();
+    boardState(true);
     let battery = '';
     try {
       const b = await (await service.getCharacteristic(BATTERY)).readValue();
@@ -345,6 +347,43 @@ canvas.onpointermove = e => { if (drag) drag = point(e); };
 canvas.onpointerup = canvas.onpointercancel = () => drag = null;
 new ResizeObserver(resize).observe(canvas);
 requestAnimationFrame(frame);
+</script>
+<script>
+// ---------- TiltaGo confirmation and full screen ----------
+(() => {
+  const css = document.createElement('style');
+  css.textContent = '#boardbtn.on{background:#7CFF6B!important;color:#0b0d26!important}#boardbtn.on::before{content:"✓ "}' +
+    '#toast{position:fixed;left:50%;top:40%;transform:translate(-50%,-50%);z-index:9;max-width:85vw;padding:18px 26px;border-radius:16px;background:#7CFF6B;color:#0b0d26;font:800 24px system-ui,sans-serif;text-align:center;box-shadow:0 6px 30px rgba(0,0,0,.5);pointer-events:none}' +
+    '#toast.bad{background:#ff8a80}#toast[hidden]{display:none}';
+  document.head.append(css);
+  const toast = document.createElement('div');
+  toast.id = 'toast'; toast.hidden = true; toast.setAttribute('role', 'status');
+  document.body.append(toast);
+  let ctx = null, timer = 0;
+  // Browsers only allow sound that starts from a tap, so get ready when Connect is tapped.
+  document.getElementById('connect').addEventListener('click', () => { try { ctx ||= new AudioContext(); ctx.resume(); } catch {} });
+  const chime = notes => {
+    let muted = false; try { muted = JSON.parse(localStorage.getItem('muted')); } catch {}
+    if (!ctx || muted) return;
+    notes.forEach((f, i) => {
+      const o = ctx.createOscillator(), v = ctx.createGain(), t = ctx.currentTime + i * .13;
+      o.type = 'triangle'; o.frequency.value = f; v.gain.setValueAtTime(.25, t); v.gain.exponentialRampToValueAtTime(.001, t + .3);
+      o.connect(v).connect(ctx.destination); o.start(t); o.stop(t + .3);
+    });
+  };
+  window.boardState = on => {
+    document.getElementById('boardbtn').classList.toggle('on', on);
+    toast.textContent = on ? '✅ TiltaGo connected!' : '⚠️ TiltaGo disconnected';
+    toast.className = on ? '' : 'bad'; toast.hidden = false;
+    chime(on ? [660, 880, 1320] : [440, 220]);
+    clearTimeout(timer); timer = setTimeout(() => toast.hidden = true, 2500);
+  };
+
+  // Full screen. Hidden on browsers that can't do it (some iPhones).
+  const full = document.getElementById('tv'), root = document.documentElement;
+  if (!root.requestFullscreen) full.hidden = true;
+  document.addEventListener('fullscreenchange', () => full.textContent = document.fullscreenElement ? 'Exit full screen' : 'Full screen');
+})();
 </script>
 </body>
 </html>
