@@ -66,6 +66,7 @@ const STAGES = [
   {name: 'Planet',        from: 4.9e6,    to: 2e7,     how: 'across', bg: '#0c1030'},
   {name: 'Gas giant',     from: 4.9e7,    to: 2.2e8,   how: 'across', bg: '#1f1430'},
   {name: 'Star',          from: 1.7e8,    to: 2e12,    how: 'across', bg: '#140a26'},
+  {name: 'Black hole',    from: 2.4e10,   to: 3.9e14,  how: 'across', bg: '#050208'},   // the giant kind at galaxy centres
   {name: 'Star cluster',  from: 10*LY,    to: 400*LY,  how: 'across', bg: '#0d0c2a'},
   {name: 'Galaxy',        from: 3e3*LY,   to: 2e5*LY,  how: 'across', bg: '#08061a'},
   {name: 'Galaxy cluster',from: 6e6*LY,   to: 3e7*LY,  how: 'across', bg: '#0a0414'},
@@ -304,6 +305,9 @@ function web(c, spin, nodes) {                        // galaxies strung along g
   });
   circle(0, 0, .24, '#fff6c8');
 }
+function hole(glow) {                                  // the dark middle with a bright rim
+  circle(0, 0, .7, '#46307a'); ring(0, 0, .72, .72, 0, glow, .09);
+}
 function person(c, spin, skin, hair, style) {
   const wave = Math.sin(spin * 5) * .15;
   line(-.2, .55, -.3, 1, '#2b3a67', .22); line(.2, .55, .3, 1, '#2b3a67', .22);
@@ -390,6 +394,11 @@ const ART = [
     (c, spin) => { spikes('#ffb000', 12, .78, 1.08, spin * .5); circle(0, 0, .76, '#ffe34d'); circle(0, 0, .56, '#fff3a0'); },
     (c, spin) => { circle(0, 0, 1.08 + Math.sin(spin * 2) * .04, 'rgba(255,80,40,.35)'); circle(0, 0, .92, '#ff6a2a'); for (let i = 0; i < 6; i++) circle(Math.cos(i * 2.4) * .55, Math.sin(i * 2.4) * .55, .17, '#ffa04a'); },
     (c, spin) => { spikes('#8fd0ff', 4, .42, 1.25, spin * .3); circle(0, 0, .66, '#bfe4ff'); circle(0, 0, .46, '#fff'); },
+  ],
+  [ // black holes: glowing disk, swirling gas, jets
+    (c, spin) => { circle(0, 0, .9, 'rgba(255,150,40,.25)'); oval(0, 0, 1.3, .42, '#ff9b21', -.2); oval(0, 0, 1.02, .3, '#ffe08a', -.2); hole('#ffd27a'); g.strokeStyle = '#ffb43a'; g.lineWidth = .14; g.beginPath(); g.ellipse(0, 0, 1.08, .34, -.2, .1, Math.PI - .1); g.stroke(); },
+    (c, spin) => { for (let arm = 0; arm < 3; arm++) for (let i = 0; i < 12; i++) { const d = .75 + i * .045, a = arm * TAU / 3 + i * .3 - spin * 2; circle(Math.cos(a) * d, Math.sin(a) * d, .16 - i * .009, c(70 - i * 2)); } hole(c(75)); },
+    (c, spin) => { for (const s of [-1, 1]) shape('rgba(130,200,255,.7)', [-.06, 0, -.26, s * 1.35, .26, s * 1.35, .06, 0]); oval(0, 0, 1.2, .34, c(62)); oval(0, 0, .95, .24, c(82)); hole('#bfe4ff'); },
   ],
   [ // star clusters: globular, open, ringed
     (c, spin) => { circle(0, 0, 1.05, 'rgba(255,230,160,.14)'); for (let i = 0; i < 46; i++) { const d = Math.sqrt(i / 46), a = i * 2.4 + spin * .2; circle(Math.cos(a) * d, Math.sin(a) * d, .09 - d * .04, i % 4 ? '#ffe9a8' : c(72)); } circle(0, 0, .26, '#fff6c8'); },
