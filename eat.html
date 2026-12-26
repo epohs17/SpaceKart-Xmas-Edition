@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Eat Everything!</title>
+<style>
+  html,body{margin:0;height:100%;background:#0b0d26;color:#fff;font:16px system-ui,sans-serif;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none}
+  body{display:flex;flex-direction:column;height:100dvh}
+  #bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;padding:8px}
+  button,a.btn{font:600 16px system-ui,sans-serif;border:0;border-radius:10px;padding:10px 14px;background:#ffd23f;color:#0b0d26;text-decoration:none}
+  .alt{background:#343b73 !important;color:#fff !important}
+  #board{width:100%;display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+  #board[hidden]{display:none}
+  #status{width:100%;text-align:center;font-size:14px;opacity:.85}
+  canvas{flex:1;min-height:0;width:100%;display:block}
+</style>
+</head>
+<body>
+<div id="bar">
+  <button id="start">Start</button>
+  <a class="btn alt" href="./">Comet Karts</a>
+  <button id="mute" class="alt">Sound: on</button>
+  <button id="boardbtn" class="alt" aria-expanded="false">TiltaGo ▾</button>
+  <div id="board" hidden>
+    <button id="connect">Connect board</button>
+    <button id="zero" class="alt">Zero</button>
+    <button id="flipx" class="alt">Flip ↔</button>
+    <button id="flipy" class="alt">Flip ↕</button>
+  </div>
+  <div id="status">Drag your finger to move, or lean on the TiltaGo. Eat what's smaller. Run from the red hunters!</div>
+</div>
+<canvas id="c"></canvas>
+<script>
+const SERVICE = '4fafc201-1fb5-459e-8fcc-c5c9c331914b';
+const MOTION  = 'beb5483e-36e1-4688-b7f5-ea07361b26a8';
+const $ = id => document.getElementById(id);
+const canvas = $('c'), g = canvas.getContext('2d');
+const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+const clamp = (n, a = -1, b = 1) => Math.max(a, Math.min(b, n));
+const rand = (a, b) => a + Math.random() * (b - a);
+const TAU = Math.PI * 2;
+
+// ---------- the ladder from atom to galaxy ----------
+// size = how wide it really is, in metres (roughly).
+const STAGES = [
+  {name: 'Atom',     size: 1e-10, bg: '#101540'},
+  {name: 'Molecule', size: 1e-9,  bg: '#16204a'},
+  {name: 'Cell',     size: 1e-5,  bg: '#0f3a3a'},
+  {name: 'Bug',      size: 1e-2,  bg: '#1d3b1b'},
+  {name: 'Dinosaur', size: 1e1,   bg: '#3d2f17'},
+  {name: 'Mountain', size: 5e3,   bg: '#27496b'},
+  {name: 'Moon',     size: 3e6,   bg: '#14142a'},
+  {name: 'Planet',   size: 1e7,   bg: '#0c1030'},
+  {name: 'Star',     size: 1e9,   bg: '#140a26'},
+  {name: 'Galaxy',   size: 1e21,  bg: '#05030f'},
+];
+const LAST = STAGES.length - 1;
+const GALAXIES_TO_WIN = 10;
+const PER_STAGE = 18;          // average meals to evolve. Bigger number = longer game.
+const SMALL = 18, BIG = 40;    // your radius at the start and end of a stage (before screen scaling)
+
+// ---------- game state ----------
+let W = 1, H = 1, U = 1;       // U scales everything to the screen
+let state = 'ready', stage = 0, grow = 0, galaxies = 0, clock = 0, safe = 0, hunterIn = 10;
+let things = [], sparks = [], banner = {text: '', t: 0};
+let me = {vx: 0, vy: 0, r: SMALL, face: 0};
+let cam = {x: 0, y: 0};        // you are always in the middle; the world moves
+
+const targetR = () => stage === LAST ? SMALL + 12 + galaxies * 2.2 : SMALL + (BIG - SMALL) * grow;
+
+function score() {             // goes up with size
+  const p = stage === LAST ? LAST + galaxies / GALAXIES_TO_WIN : stage + grow;
+  return Math.round(10 * Math.pow(2.6, p));
+}
+function realSize() {
+  const a = Math.log10(STAGES[stage].size);
+  const b = stage === LAST ? a + 2 : Math.log10(STAGES[stage + 1].size);
+  const m = Math.pow(10, a + (b - a) * (stage === LAST ? galaxies / GALAXIES_TO_WIN : grow));
+  const units = [[9.46e15, 'light-years'], [1e3, 'km'], [1, 'm'], [1e-2, 'cm'], [1e-3, 'mm'], [1e-6, 'µm'], [1e-9, 'nm'], [1e-12, 'pm']];
+  const [d, n] = units.find(u => m >= u[0]) || units[units.length - 1];
+  const v = m / d;
+  return `${v < 10 ? v.toFixed(1) : Math.round(v).toLocaleString('en-US')} ${n}`;
+}
+const timeText = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+
+// ---------- spawning ----------
+function spawn(kind, anywhere) {
+  const hunter = kind === 'hunter';
+  const R = me.r;
+  let r, type = stage;
+  if (hunter) r = R * (Math.random() < .7 ? rand(1.2, 1.7) : rand(.65, .85));
+  else if (kind === 'big') r = R * rand(1.25, 1.8);
+  else {
+    r = R * rand(.32, .82);
+    if (stage > 0 && stage < LAST && Math.random() < .35) type = stage - 1;   // snacks from the last stage
+  }
+  // Put it off screen (or anywhere but right on top of you at the start).
+  const reach = Math.hypot(W, H) / 2 / U;
+  const a = rand(0, TAU), d = anywhere ? rand(R * 4, reach) : reach + r * 2 + rand(0, 80);
+  const dir = rand(0, TAU), v = rand(8, 34);
+  things.push({x: cam.x + Math.cos(a) * d, y: cam.y + Math.sin(a) * d, vx: Math.cos(dir) * v, vy: Math.sin(dir) * v,
+               r, type, hunter, kind, spin: rand(0, TAU), hue: rand(0, 360), life: hunter ? 14 : 1e9});
+}
+function fill(anywhere) {
+  const count = k => things.filter(t => t.kind === k).length;
+  // Phones are small and tablets are big, so match the crowd to the area you can see.
+  const area = clamp(W * H / (U * U) / (800 * 520), .7, 1.8);
+  while (count('food') < Math.round(18 * area)) spawn('food', anywhere);
+  while (count('big') < (stage === 0 && grow < .3 ? 0 : 3)) spawn('big', false);
+}
+
+function newGame() {
+  stage = 0; grow = 0; galaxies = 0; clock = 0; safe = 2; hunterIn = 12;
+  me = {vx: 0, vy: 0, r: SMALL, face: 0}; cam = {x: 0, y: 0};
+  things = []; sparks = []; fill(true);
+  say('You are an atom. EAT!');
+}
+const say = text => banner = {text, t: 2.4};
+
+// Zoom the whole world out (or in) around you, so you never outgrow the screen.
+function rescale(f) {
+  me.r *= f;
+  for (const t of things) { t.r *= f; t.x = cam.x + (t.x - cam.x) * f; t.y = cam.y + (t.y - cam.y) * f; }
+}
+
+function evolve() {
+  stage++; grow = 0;
+  rescale(SMALL / me.r);
+  // Old leftovers become small snacks in the new world.
+  things = things.filter(t => !t.hunter && t.r < me.r * .9);
+  say(stage === LAST ? `GALAXY! Eat ${GALAXIES_TO_WIN} galaxies to win!` : `You are now a ${STAGES[stage].name.toUpperCase()}!`);
+  sfx.evolve();
+}
+
+function eat(t) {
+  burst(t.x, t.y, t.hue);
+  sfx.eat();
+  me.face = .25;
+  if (stage === LAST) {
+    if (t.type !== LAST) return;
+    galaxies++;
+    if (galaxies >= GALAXIES_TO_WIN) {
+      state = 'won';
+      const best = load('eatBest', 0);
+      if (!best || clock < best) save('eatBest', clock);
+      $('start').textContent = 'Play again';
+      sfx.win();
+    }
+    return;
+  }
+  // Bigger meals count for more; hunters are a feast.
+  const worth = (t.type < stage ? .7 : .5 + t.r / me.r) * (t.hunter ? 3 : 1);
+  grow += worth / PER_STAGE;
+  if (grow >= 1) evolve();
+}
+
+function chomped() {
+  safe = 3; sfx.ouch(); burst(cam.x, cam.y, 0);
+  if (stage === LAST && galaxies > 0) { galaxies = Math.max(0, galaxies - 2); say('CHOMP! You shrank!'); return; }
+  grow -= .4;
+  if (grow < 0 && stage > 0) {
+    stage--; grow += 1;
+    const r = targetR(); rescale(r / me.r);
+    things = things.filter(t => !t.hunter && t.type <= stage);
+    say(`CHOMP! Back to ${STAGES[stage].name}`);
+  } else { grow = Math.max(0, grow); say('CHOMP! You shrank!'); }
+}
+
+function burst(x, y, hue) {
+  for (let i = 0; i < 9; i++) { const a = rand(0, TAU), v = rand(30, 140); sparks.push({x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: .5, hue}); }
+}
+
+function update(dt) {
+  if (state !== 'play') return;
+  clock += dt; safe = Math.max(0, safe - dt); me.face = Math.max(0, me.face - dt); banner.t -= dt;
+  const inp = readInput();
+  const speed = 190;
+  const ease = 1 - Math.exp(-dt * 8);
+  me.vx += (inp.x * speed - me.vx) * ease; me.vy += (inp.y * speed - me.vy) * ease;
+  cam.x += me.vx * dt; cam.y += me.vy * dt;
+  me.r += (targetR() - me.r) * Math.min(1, dt * 5);
+
+  if ((hunterIn -= dt) <= 0) {
+    if (things.filter(t => t.hunter).length < (stage < 3 ? 1 : 2)) { spawn('hunter', false); sfx.warn(); }
+    hunterIn = rand(9, 15);
+  }
+
+  const reach = Math.hypot(W, H) / 2 / U;
+  for (const t of things) {
+    const dx = cam.x - t.x, dy = cam.y - t.y, d = Math.hypot(dx, dy) || 1;
+    if (t.hunter) {
+      t.life -= dt;
+      // Bigger hunters chase you. Smaller ones still try, then flee when they get close.
+      const run = t.r < me.r && d < me.r * 5 ? -1 : 1;
+      const v = t.life > 0 ? 105 + stage * 3 : 0;
+      const k = 1 - Math.exp(-dt * 1.6);
+      if (v) { t.vx += (dx / d * v * run - t.vx) * k; t.vy += (dy / d * v * run - t.vy) * k; }
+    }
+    t.x += t.vx * dt; t.y += t.vy * dt; t.spin += dt;
+    if (d < (t.r > me.r ? t.r * .8 + me.r * .25 : me.r + t.r * .3)) {
+      if (t.r <= me.r) { t.gone = true; eat(t); if (state !== 'play') return; }
+      else if (t.hunter && !safe) { t.gone = true; chomped(); break; }
+    }
+    if (d > reach * 2.2 + t.r) t.gone = true;
+  }
+  things = things.filter(t => !t.gone);
+  for (const s of sparks) { s.x += s.vx * dt; s.y += s.vy * dt; s.t -= dt; }
+  sparks = sparks.filter(s => s.t > 0);
+  fill(false);
+}
+
+// ---------- drawing ----------
+const circle = (x, y, r, color) => { g.fillStyle = color; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill(); };
+const oval = (x, y, rx, ry, color, a = 0) => { g.fillStyle = color; g.beginPath(); g.ellipse(x, y, rx, ry, a, 0, TAU); g.fill(); };
+function line(x1, y1, x2, y2, color, w) { g.strokeStyle = color; g.lineWidth = w; g.lineCap = 'round'; g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke(); }
+
+// Each draws itself inside a circle of radius 1.
+const ART = [
+  function atom(c, spin) {
+    for (let i = 0; i < 3; i++) {
+      const tilt = i * Math.PI / 3;
+      g.strokeStyle = c(75); g.lineWidth = .07; g.beginPath(); g.ellipse(0, 0, 1, .36, tilt, 0, TAU); g.stroke();
+      const a = spin * 3 + i * 2, x = Math.cos(a), y = Math.sin(a) * .36;
+      circle(x * Math.cos(tilt) - y * Math.sin(tilt), x * Math.sin(tilt) + y * Math.cos(tilt), .13, '#fff');
+    }
+    circle(0, 0, .52, c(58));
+  },
+  function molecule(c, spin) {
+    g.rotate(Math.sin(spin) * .4);
+    line(0, 0, -.62, .42, '#ccd', .16); line(0, 0, .62, .42, '#ccd', .16);
+    circle(-.62, .42, .36, c(78)); circle(.62, .42, .36, c(78)); circle(0, -.1, .64, c(55));
+  },
+  function cell(c, spin) {
+    g.fillStyle = c(62); g.beginPath();
+    for (let i = 0; i <= 24; i++) { const a = i / 24 * TAU, r = .92 + .08 * Math.sin(a * 5 + spin * 4); g.lineTo(Math.cos(a) * r, Math.sin(a) * r); }
+    g.fill(); circle(0, 0, .68, c(72)); circle(.3, .3, .26, c(42)); circle(-.42, .3, .1, c(48));
+  },
+  function bug(c, spin) {
+    for (let i = -1; i <= 1; i++) { const w = Math.sin(spin * 10 + i) * .08; line(-.5, i * .4, -1, i * .55 + w, '#000', .12); line(.5, i * .4, 1, i * .55 - w, '#000', .12); }
+    circle(0, -.62, .36, '#222'); circle(0, .1, .74, c(52)); line(0, -.6, 0, .82, '#222', .08);
+    for (const [x, y] of [[-.35, -.1], [.35, -.1], [-.3, .4], [.3, .4]]) circle(x, y, .14, '#222');
+  },
+  function dino(c, spin) {
+    line(-.4, .25, -1, -.05 + Math.sin(spin * 3) * .1, c(42), .28);
+    line(-.25, .4, -.35, .9, c(34), .24); line(.25, .4, .3, .9, c(34), .24);
+    oval(-.05, .15, .68, .5, c(46)); line(.3, 0, .55, -.45, c(46), .4); oval(.66, -.55, .36, .27, c(46));
+    for (let i = 0; i < 4; i++) circle(-.55 + i * .27, -.27 - (i === 1 || i === 2 ? .07 : 0), .12, c(68));
+  },
+  function mountain(c) {
+    g.fillStyle = c(36, 30); g.beginPath(); g.moveTo(-1, .75); g.lineTo(-.45, -.15); g.lineTo(0, -.95); g.lineTo(.5, -.1); g.lineTo(1, .75); g.fill();
+    g.fillStyle = '#fff'; g.beginPath(); g.moveTo(-.33, -.36); g.lineTo(0, -.95); g.lineTo(.33, -.38); g.lineTo(.12, -.45); g.lineTo(0, -.3); g.lineTo(-.14, -.46); g.fill();
+  },
+  function moon(c) {
+    circle(0, 0, 1, c(72, 10));
+    for (const [x, y, r] of [[-.4, -.35, .24], [.35, .1, .3], [-.2, .5, .17], [.3, -.55, .14]]) circle(x, y, r, c(55, 10));
+  },
+  function planet(c) {
+    circle(0, 0, .8, c(52)); oval(-.25, -.25, .32, .2, c(70), .5); oval(.22, .3, .38, .17, c(36), -.3);
+    g.strokeStyle = c(80); g.lineWidth = .1; g.beginPath(); g.ellipse(0, 0, 1.18, .3, -.35, -.25, Math.PI + .25); g.stroke();
+  },
+  function star(c, spin) {
+    g.fillStyle = '#ffb000'; g.beginPath();
+    for (let i = 0; i < 24; i++) { const a = i / 24 * TAU + spin * .5, r = i % 2 ? .78 : 1.08; g.lineTo(Math.cos(a) * r, Math.sin(a) * r); }
+    g.fill(); circle(0, 0, .76, '#ffe34d'); circle(0, 0, .56, '#fff3a0');
+  },
+  function galaxy(c, spin) {
+    oval(0, 0, 1.05, 1.05, 'rgba(150,130,255,.14)');
+    for (let arm = 0; arm < 3; arm++) for (let i = 0; i < 14; i++) {
+      const d = .12 + i * .066, a = arm * TAU / 3 + i * .27 + spin * .8;
+      circle(Math.cos(a) * d, Math.sin(a) * d, .15 - i * .007, c(72 + (i % 3) * 8));
+    }
+    circle(0, 0, .28, '#fff6c8');
+  },
+];
+
+function eyes(angry, chomp) {
+  for (const side of [-1, 1]) {
+    circle(side * .28, -.12, .2, '#fff'); circle(side * .28, -.09, .1, '#000');
+    if (angry) line(side * .52, -.46, side * .1, -.28, '#300', .11);
+  }
+  if (angry) {
+    oval(0, .34, .4, .24, '#300');
+    g.fillStyle = '#fff'; for (let i = -2; i < 2; i++) { g.beginPath(); g.moveTo(i * .17, .16); g.lineTo(i * .17 + .17, .16); g.lineTo(i * .17 + .085, .33); g.fill(); }
+  } else if (chomp) oval(0, .33, .24, .22, '#300');
+  else { g.strokeStyle = '#300'; g.lineWidth = .09; g.beginPath(); g.arc(0, .17, .28, .25, Math.PI - .25); g.stroke(); }
+}
+
+function creature(x, y, r, type, hue, spin, mood) {
+  g.save(); g.translate(x, y); g.scale(r, r);
+  if (mood === 'angry') { circle(0, 0, 1.3, 'rgba(255,30,30,.35)'); hue = 0; }
+  const c = (light, sat = 75) => `hsl(${hue},${sat}%,${light}%)`;
+  g.save(); ART[type](c, spin); g.restore();
+  if (mood) eyes(mood === 'angry', mood === 'chomp');
+  g.restore();
+}
+
+function text(str, x, y, size, color = '#fff', align = 'center') {
+  g.font = `800 ${size}px system-ui,sans-serif`; g.textAlign = align; g.textBaseline = 'middle';
+  const max = align === 'center' ? W - 16 : W / 2;
+  g.lineWidth = size / 5; g.strokeStyle = 'rgba(0,0,0,.65)'; g.lineJoin = 'round';
+  g.strokeText(str, x, y, max); g.fillStyle = color; g.fillText(str, x, y, max);
+}
+
+function draw() {
+  g.fillStyle = STAGES[stage].bg; g.fillRect(0, 0, W, H);
+  // Drifting dots show which way you're moving.
+  g.fillStyle = 'rgba(255,255,255,.28)';
+  for (let i = 0; i < 60; i++) {
+    const depth = .3 + (i % 3) * .2;
+    const x = ((i * 137.5 - cam.x * depth * U) % W + W) % W, y = ((i * 89.3 + i * i * 7 - cam.y * depth * U) % H + H) % H;
+    g.fillRect(x, y, 2 + i % 3, 2 + i % 3);
+  }
+  const sx = x => W / 2 + (x - cam.x) * U, sy = y => H / 2 + (y - cam.y) * U;
+  for (const t of things) {
+    creature(sx(t.x), sy(t.y), t.r * U, t.type, t.hunter ? 0 : t.hue, t.spin, t.hunter ? 'angry' : null);
+    // Too big to eat: dashed ring.
+    if (t.r > me.r && !t.hunter) { g.strokeStyle = 'rgba(255,255,255,.55)'; g.lineWidth = 2; g.setLineDash([6, 8]); g.beginPath(); g.arc(sx(t.x), sy(t.y), t.r * U * 1.15, 0, TAU); g.stroke(); g.setLineDash([]); }
+  }
+  for (const s of sparks) circle(sx(s.x), sy(s.y), 3.5 * U, `hsla(${s.hue},90%,70%,${s.t * 2})`);
+  if (!safe || Math.floor(safe * 8) % 2) {
+    g.strokeStyle = '#7CFF6B'; g.lineWidth = 3; g.beginPath(); g.arc(W / 2, H / 2, me.r * U * 1.2, 0, TAU); g.stroke();
+    creature(W / 2, H / 2, me.r * U, stage, 195, clock, me.face ? 'chomp' : 'happy');
+  }
+  // Arrows point at hunters you can't see yet.
+  for (const t of things) if (t.hunter && t.r > me.r) {
+    const x = sx(t.x), y = sy(t.y);
+    if (x < 0 || x > W || y < 0 || y > H) text('❗', clamp(x, 18, W - 18), clamp(y, 100, H - 18), 26, '#f55');
+  }
+  if (stick) { circle(stick.x0, stick.y0, 46, 'rgba(255,255,255,.12)'); const [dx, dy] = stickVector(); circle(stick.x0 + dx * 46, stick.y0 + dy * 46, 22, 'rgba(255,255,255,.4)'); }
+
+  if (state !== 'ready') {
+    text(`⏱ ${timeText(clock)}`, 12, 22, 22, '#fff', 'left');
+    text(`Score ${score().toLocaleString('en-US')}`, W - 12, 22, 22, '#ffd23f', 'right');
+    text(`${STAGES[stage].name} · ${realSize()} wide`, W / 2, 52, 16);
+    const part = stage === LAST ? galaxies / GALAXIES_TO_WIN : grow, bw = Math.min(360, W - 32), bx = (W - bw) / 2;
+    g.fillStyle = 'rgba(0,0,0,.45)'; g.fillRect(bx, 66, bw, 12);
+    g.fillStyle = '#7CFF6B'; g.fillRect(bx, 66, bw * clamp(part, 0, 1), 12);
+    text(stage === LAST ? `Galaxies eaten: ${galaxies} / ${GALAXIES_TO_WIN}` : `Next: ${STAGES[stage + 1].name}`, W / 2, 92, 14);
+  }
+  if (state === 'play' && banner.t > 0) text(banner.text, W / 2, H * .3, 28, '#ffd23f');
+  if (state === 'ready') {
+    text('EAT EVERYTHING!', W / 2, H * .24, 40, '#ffd23f');
+    text('Tap Start', W / 2, H * .76, 24);
+  }
+  if (state === 'won') {
+    g.fillStyle = 'rgba(0,0,0,.55)'; g.fillRect(0, 0, W, H);
+    text('YOU ATE EVERYTHING!', W / 2, H * .36, 36, '#ffd23f');
+    text(`Time ${timeText(clock)}  ·  Best ${timeText(load('eatBest', clock))}`, W / 2, H * .36 + 48, 22);
+    text(`Score ${score().toLocaleString('en-US')}`, W / 2, H * .36 + 82, 22);
+  }
+}
+
+// ---------- sound ----------
+let audio = null, muted = load('muted', false);
+function startAudio() { try { audio ||= new AudioContext(); audio.resume(); } catch {} }
+function tone(from, to, dur, type = 'sine', level = .15, delay = 0) {
+  if (!audio || muted) return;
+  const t = audio.currentTime + delay, o = audio.createOscillator(), v = audio.createGain();
+  o.type = type; o.frequency.setValueAtTime(from, t); o.frequency.exponentialRampToValueAtTime(to, t + dur);
+  v.gain.setValueAtTime(level, t); v.gain.exponentialRampToValueAtTime(.001, t + dur);
+  o.connect(v).connect(audio.destination); o.start(t); o.stop(t + dur);
+}
+const sfx = {
+  eat:    () => tone(300 + Math.random() * 100, 720, .09, 'triangle', .16),
+  ouch:   () => { tone(400, 60, .5, 'square', .14); tone(120, 40, .5, 'sine', .3); },
+  warn:   () => [0, .18].forEach(d => tone(160, 120, .12, 'sawtooth', .09, d)),
+  evolve: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, f, .16, 'triangle', .18, i * .09)),
+  win:    () => [523, 659, 784, 1047, 784, 1047].forEach((f, i) => tone(f, f, .22, 'square', .09, i * .15)),
+};
+
+// ---------- TiltaGo board ----------
+let device = null, raw = null, zero = null;
+const flip = load('flip', {x: 1, y: 1});          // shared with Comet Karts
+const angles = r => ({x: Math.atan2(r.x, r.up), y: Math.atan2(r.z, r.up)});
+function onMotion(e) {
+  const v = e.target.value;
+  if (v.byteLength < 12) return;
+  raw = {x: v.getInt16(0), up: v.getInt16(2), z: v.getInt16(4)};
+  if (!zero) zero = angles(raw);
+}
+async function connect() {
+  if (!navigator.bluetooth) { $('status').textContent = 'No Bluetooth here. Use Chrome on Android.'; return; }
+  try {
+    $('status').textContent = 'Pick TILTAGO from the list…';
+    device = await navigator.bluetooth.requestDevice({acceptAllDevices: true, optionalServices: [SERVICE]});
+    device.addEventListener('gattserverdisconnected', () => {
+      raw = null; zero = null;
+      $('status').textContent = 'Board disconnected. Open the TiltaGo menu to reconnect.';
+    });
+    const service = await (await device.gatt.connect()).getPrimaryService(SERVICE);
+    const motion = await service.getCharacteristic(MOTION);
+    zero = null;
+    motion.addEventListener('characteristicvaluechanged', onMotion);
+    await motion.startNotifications();
+    $('status').textContent = 'Connected. Stand level, tap Zero, then Start.';
+    try { await navigator.wakeLock.request('screen'); } catch {}
+  } catch (err) {
+    device?.gatt?.disconnect();
+    $('status').textContent = 'Could not connect: ' + err.message;
+  }
+}
+
+// ---------- touch and keys ----------
+let stick = null;                                  // drag anywhere: a joystick appears under your finger
+const keys = new Set();
+function stickVector() {
+  const dx = (stick.x - stick.x0) / 46, dy = (stick.y - stick.y0) / 46, d = Math.max(1, Math.hypot(dx, dy));
+  return [dx / d, dy / d];
+}
+// x: -1 left … 1 right.  y: -1 up … 1 down.
+function readInput() {
+  let x = 0, y = 0;
+  if (stick) [x, y] = stickVector();
+  else if (keys.size) {
+    x = (keys.has('ArrowRight') ? 1 : 0) - (keys.has('ArrowLeft') ? 1 : 0);
+    y = (keys.has('ArrowDown') ? 1 : 0) - (keys.has('ArrowUp') ? 1 : 0);
+  } else if (raw && zero) {                        // same lean directions as Comet Karts
+    const a = angles(raw), deg = Math.PI / 180;
+    x = -clamp((a.x - zero.x) / (12 * deg)) * flip.x;
+    y = -clamp((a.y - zero.y) / (12 * deg)) * flip.y;
+    if (Math.hypot(x, y) < .12) x = y = 0;         // small wobbles don't move you
+  }
+  const d = Math.max(1, Math.hypot(x, y));
+  return {x: x / d, y: y / d};
+}
+const point = e => { const b = canvas.getBoundingClientRect(); return {x: e.clientX - b.left, y: e.clientY - b.top}; };
+canvas.onpointerdown = e => {
+  if (stick || state !== 'play') return;
+  canvas.setPointerCapture(e.pointerId);
+  const p = point(e); stick = {id: e.pointerId, x0: p.x, y0: p.y, x: p.x, y: p.y};
+};
+canvas.onpointermove = e => { if (stick?.id === e.pointerId) Object.assign(stick, point(e)); };
+canvas.onpointerup = canvas.onpointercancel = e => { if (stick?.id === e.pointerId) stick = null; };
+addEventListener('keydown', e => { if (e.key.startsWith('Arrow')) { keys.add(e.key); e.preventDefault(); } });
+addEventListener('keyup', e => keys.delete(e.key));
+addEventListener('blur', () => { keys.clear(); stick = null; });
+
+// ---------- buttons and loop ----------
+$('start').onclick = () => {
+  startAudio(); newGame(); state = 'play'; stick = null;
+  $('start').textContent = 'Restart'; $('board').hidden = true; $('boardbtn').textContent = 'TiltaGo ▾'; $('status').hidden = true;
+  $('start').blur();
+};
+$('boardbtn').onclick = () => {
+  const open = $('board').hidden;
+  $('board').hidden = !open; $('status').hidden = false;
+  $('boardbtn').setAttribute('aria-expanded', open); $('boardbtn').textContent = open ? 'TiltaGo ▴' : 'TiltaGo ▾';
+};
+$('connect').onclick = connect;
+$('zero').onclick = () => { if (raw) zero = angles(raw); $('status').textContent = 'Zeroed.'; };
+$('flipx').onclick = () => { flip.x *= -1; save('flip', flip); };
+$('flipy').onclick = () => { flip.y *= -1; save('flip', flip); };
+const muteLabel = () => $('mute').textContent = muted ? 'Sound: off' : 'Sound: on';
+$('mute').onclick = () => { muted = !muted; save('muted', muted); startAudio(); muteLabel(); };
+muteLabel();
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && device?.gatt?.connected) navigator.wakeLock?.request('screen').catch(() => {});
+});
+
+function resize() {
+  const d = devicePixelRatio || 1;
+  W = canvas.clientWidth || 1; H = canvas.clientHeight || 1;
+  U = clamp(Math.min(W, H) / 520, .7, 1.8);
+  canvas.width = W * d; canvas.height = H * d;
+  g.setTransform(d, 0, 0, d, 0, 0);
+}
+let last = 0;
+function frame(t) {
+  const dt = clamp((t - last) / 1000 || 0, 0, .05); last = t;
+  update(dt); draw();
+  requestAnimationFrame(frame);
+}
+new ResizeObserver(resize).observe(canvas);
+resize(); things = []; fill(true);
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

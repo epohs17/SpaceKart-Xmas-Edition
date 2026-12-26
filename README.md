@@ -10,6 +10,10 @@ A Christmas kart race from Mercury out past the Milky Way and home again. In the
 
 The whole game is `index.html`, plus `peerjs.min.js` for multiplayer.
 
+## Eat Everything!
+
+A second game in `eat.html`, opened with the **Eat Everything!** button. Start as an atom, eat what is smaller, avoid the red hunters and grow into a galaxy. Lean the TiltaGo any direction, or drag a finger.
+
 ## Credits
 
 - [PeerJS](https://github.com/peers/peerjs) 1.5.5, MIT License
