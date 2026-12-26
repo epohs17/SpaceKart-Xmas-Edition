@@ -14,7 +14,7 @@ Pick **Change Game** to switch between the race (`index.html`), Star Ship and Sp
 
 ## Eat Everything!
 
-A second game in `eat.html`, opened from **Change Game**. Start as an atom, eat what is smaller, avoid the red hunters and grow into a galaxy. Lean the TiltaGo any direction, or drag a finger.
+A second game in `eat.html`, opened from **Change Game**. Start as an atom, eat what is smaller, avoid the red hunters and grow into a supercluster. Lean the TiltaGo any direction, or drag a finger. The **View** button swaps between a top view and 1st person (left/right turns, forward moves). It has background music and sound effects, with **Music** and **Sound** buttons to turn them off.
 
 ## Credits
 

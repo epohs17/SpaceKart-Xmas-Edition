@@ -19,6 +19,7 @@
 <body>
 <div id="bar">
   <button id="start">Start</button>
+  <button id="view" class="alt">View: top</button>
   <select id="game" aria-label="Change game" style="font:600 16px system-ui;border:0;border-radius:10px;padding:9px 8px;background:#343b73;color:#fff">
     <option value="" selected disabled hidden>Change Game</option>
     <option value="race">SpaceKart race</option>
@@ -26,6 +27,7 @@
     <option value="maze">Space Maze</option>
   </select>
   <button id="mute" class="alt">Sound: on</button>
+  <button id="music" class="alt">Music: on</button>
   <button id="boardbtn" class="alt" aria-expanded="false">TiltaGo ▾</button>
   <div id="board" hidden>
     <button id="connect">Connect board</button>
@@ -33,7 +35,7 @@
     <button id="flipx" class="alt">Flip ↔</button>
     <button id="flipy" class="alt">Flip ↕</button>
   </div>
-  <div id="status">Drag your finger to move, or lean on the TiltaGo. Eat what's smaller. Run from the red hunters!</div>
+  <div id="status">Drag your finger to move, or lean on the TiltaGo. Eat what's smaller. In 1st person, left/right turns and forward moves. Run from the red hunters!</div>
 </div>
 <canvas id="c"></canvas>
 <script>
@@ -47,46 +49,51 @@ const clamp = (n, a = -1, b = 1) => Math.max(a, Math.min(b, n));
 const rand = (a, b) => a + Math.random() * (b - a);
 const TAU = Math.PI * 2;
 
-// ---------- the ladder from atom to galaxy ----------
-// size = how wide it really is, in metres (roughly).
+// ---------- the ladder from atom to supercluster ----------
+// from/to = real sizes in metres: how small and how big each kind of thing really gets (roughly).
+const LY = 9.46e15;
 const STAGES = [
-  {name: 'Atom',     size: 1e-10, bg: '#101540'},
-  {name: 'Molecule', size: 1e-9,  bg: '#16204a'},
-  {name: 'Cell',     size: 1e-5,  bg: '#0f3a3a'},
-  {name: 'Bug',      size: 1e-2,  bg: '#1d3b1b'},
-  {name: 'Dinosaur', size: 1e1,   bg: '#3d2f17'},
-  {name: 'Mountain', size: 5e3,   bg: '#27496b'},
-  {name: 'Moon',     size: 3e6,   bg: '#14142a'},
-  {name: 'Planet',   size: 1e7,   bg: '#0c1030'},
-  {name: 'Star',     size: 1e9,   bg: '#140a26'},
-  {name: 'Galaxy',   size: 1e21,  bg: '#05030f'},
+  {name: 'Atom',          from: 1e-10,    to: 5e-10,   how: 'across', bg: '#101540'},
+  {name: 'Molecule',      from: 3e-10,    to: 1e-8,    how: 'across', bg: '#16204a'},
+  {name: 'Cell',          from: 1e-6,     to: 1e-4,    how: 'across', bg: '#0f3a3a'},
+  {name: 'Bug',           from: 1e-3,     to: .1,      how: 'long',   bg: '#1d3b1b'},
+  {name: 'Dinosaur',      from: 1,        to: 35,      how: 'long',   bg: '#3d2f17'},
+  {name: 'Mountain',      from: 1e3,      to: 3e4,     how: 'wide',   bg: '#27496b'},
+  {name: 'Moon',          from: 4e5,      to: 5.2e6,   how: 'across', bg: '#14142a'},
+  {name: 'Planet',        from: 4.9e6,    to: 1.4e8,   how: 'across', bg: '#0c1030'},
+  {name: 'Star',          from: 1.7e8,    to: 2e12,    how: 'across', bg: '#140a26'},
+  {name: 'Star cluster',  from: 10*LY,    to: 400*LY,  how: 'across', bg: '#0d0c2a'},
+  {name: 'Galaxy',        from: 3e3*LY,   to: 2e5*LY,  how: 'across', bg: '#08061a'},
+  {name: 'Galaxy cluster',from: 6e6*LY,   to: 3e7*LY,  how: 'across', bg: '#0a0414'},
+  {name: 'Supercluster',  from: 1e8*LY,   to: 5e8*LY,  how: 'across', bg: '#030208'},
 ];
 const LAST = STAGES.length - 1;
-const GALAXIES_TO_WIN = 10;
-const PER_STAGE = 18;          // average meals to evolve. Bigger number = longer game.
+const FINALS_TO_WIN = 5;       // superclusters to eat to finish the game
+const PER_STAGE = 13;          // average meals to evolve. Bigger number = longer game.
 const SMALL = 18, BIG = 40;    // your radius at the start and end of a stage (before screen scaling)
 
 // ---------- game state ----------
 let W = 1, H = 1, U = 1;       // U scales everything to the screen
-let state = 'ready', stage = 0, grow = 0, galaxies = 0, clock = 0, safe = 0, hunterIn = 10;
+let state = 'ready', stage = 0, grow = 0, finals = 0, clock = 0, safe = 0, hunterIn = 10;
 let things = [], sparks = [], banner = {text: '', t: 0};
 let me = {vx: 0, vy: 0, r: SMALL, face: 0};
 let cam = {x: 0, y: 0};        // you are always in the middle; the world moves
+let firstPerson = load('eatFirstPerson', false), heading = -Math.PI / 2;
 
-const targetR = () => stage === LAST ? SMALL + 12 + galaxies * 2.2 : SMALL + (BIG - SMALL) * grow;
+const targetR = () => stage === LAST ? SMALL + 12 + finals * 4.4 : SMALL + (BIG - SMALL) * grow;
 
 function score() {             // goes up with size
-  const p = stage === LAST ? LAST + galaxies / GALAXIES_TO_WIN : stage + grow;
+  const p = stage === LAST ? LAST + finals / FINALS_TO_WIN : stage + grow;
   return Math.round(10 * Math.pow(2.6, p));
 }
 function realSize() {
-  const a = Math.log10(STAGES[stage].size);
-  const b = stage === LAST ? a + 2 : Math.log10(STAGES[stage + 1].size);
-  const m = Math.pow(10, a + (b - a) * (stage === LAST ? galaxies / GALAXIES_TO_WIN : grow));
-  const units = [[9.46e15, 'light-years'], [1e3, 'km'], [1, 'm'], [1e-2, 'cm'], [1e-3, 'mm'], [1e-6, 'µm'], [1e-9, 'nm'], [1e-12, 'pm']];
-  const [d, n] = units.find(u => m >= u[0]) || units[units.length - 1];
+  const s = STAGES[stage], part = stage === LAST ? finals / FINALS_TO_WIN : clamp(grow, 0, 1);
+  const m = s.from * Math.pow(s.to / s.from, part);
+  const units = [[1e9 * LY, 'billion light-years'], [1e6 * LY, 'million light-years'], [LY, 'light-years'],
+    [1e12, 'billion km'], [1e9, 'million km'], [1e3, 'km'], [1, 'm'], [1e-2, 'cm'], [1e-3, 'mm'], [1e-6, 'µm'], [1e-9, 'nm']];
+  const [d, n] = units.find(u => m >= u[0] * .999) || units[units.length - 1];
   const v = m / d;
-  return `${v < 10 ? v.toFixed(1) : Math.round(v).toLocaleString('en-US')} ${n}`;
+  return `${v < 10 ? +v.toFixed(1) : Math.round(v).toLocaleString('en-US')} ${n} ${s.how}`;
 }
 const timeText = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
@@ -103,10 +110,10 @@ function spawn(kind, anywhere) {
   }
   // Put it off screen (or anywhere but right on top of you at the start).
   const reach = Math.hypot(W, H) / 2 / U;
-  const a = rand(0, TAU), d = anywhere ? rand(R * 4, reach) : reach + r * 2 + rand(0, 80);
+  const a = firstPerson && Math.random() < .6 ? heading + rand(-.8, .8) : rand(0, TAU), d = anywhere ? rand(R * 4, reach) : reach + r * 2 + rand(0, 80);
   const dir = rand(0, TAU), v = rand(8, 34);
   things.push({x: cam.x + Math.cos(a) * d, y: cam.y + Math.sin(a) * d, vx: Math.cos(dir) * v, vy: Math.sin(dir) * v,
-               r, type, hunter, kind, spin: rand(0, TAU), hue: rand(0, 360), life: hunter ? 14 : 1e9});
+               r, type, hunter, kind, spin: rand(0, TAU), hue: rand(0, 360), lift: rand(-90, 90), look: Math.floor(Math.random() * ART[type].length), life: hunter ? 14 : 1e9});
 }
 function fill(anywhere) {
   const count = k => things.filter(t => t.kind === k).length;
@@ -117,8 +124,8 @@ function fill(anywhere) {
 }
 
 function newGame() {
-  stage = 0; grow = 0; galaxies = 0; clock = 0; safe = 2; hunterIn = 12;
-  me = {vx: 0, vy: 0, r: SMALL, face: 0}; cam = {x: 0, y: 0};
+  stage = 0; grow = 0; finals = 0; clock = 0; safe = 2; hunterIn = 12;
+  me = {vx: 0, vy: 0, r: SMALL, face: 0}; cam = {x: 0, y: 0}; heading = -Math.PI / 2;
   things = []; sparks = []; fill(true);
   say('You are an atom. EAT!');
 }
@@ -135,21 +142,21 @@ function evolve() {
   rescale(SMALL / me.r);
   // Old leftovers become small snacks in the new world.
   things = things.filter(t => !t.hunter && t.r < me.r * .9);
-  say(stage === LAST ? `GALAXY! Eat ${GALAXIES_TO_WIN} galaxies to win!` : `You are now a ${STAGES[stage].name.toUpperCase()}!`);
+  say(stage === LAST ? `SUPERCLUSTER! Eat ${FINALS_TO_WIN} to win!` : `You are now a ${STAGES[stage].name.toUpperCase()}!`);
   sfx.evolve();
 }
 
 function eat(t) {
   burst(t.x, t.y, t.hue);
-  sfx.eat();
+  t.hunter ? sfx.feast() : sfx.eat();
   me.face = .25;
   if (stage === LAST) {
     if (t.type !== LAST) return;
-    galaxies++;
-    if (galaxies >= GALAXIES_TO_WIN) {
+    finals++;
+    if (finals >= FINALS_TO_WIN) {
       state = 'won';
-      const best = load('eatBest', 0);
-      if (!best || clock < best) save('eatBest', clock);
+      const best = load('eatBest2', 0);
+      if (!best || clock < best) save('eatBest2', clock);
       $('start').textContent = 'Play again';
       sfx.win();
     }
@@ -163,7 +170,7 @@ function eat(t) {
 
 function chomped() {
   safe = 3; sfx.ouch(); burst(cam.x, cam.y, 0);
-  if (stage === LAST && galaxies > 0) { galaxies = Math.max(0, galaxies - 2); say('CHOMP! You shrank!'); return; }
+  if (stage === LAST && finals > 0) { finals--; say('CHOMP! You shrank!'); return; }
   grow -= .4;
   if (grow < 0 && stage > 0) {
     stage--; grow += 1;
@@ -183,7 +190,13 @@ function update(dt) {
   const inp = readInput();
   const speed = 190;
   const ease = 1 - Math.exp(-dt * 8);
-  me.vx += (inp.x * speed - me.vx) * ease; me.vy += (inp.y * speed - me.vy) * ease;
+  let wantX = inp.x * speed, wantY = inp.y * speed;
+  if (firstPerson) {                       // left/right turns you, forward/back moves you
+    heading += inp.x * 2.4 * dt;
+    const go = -inp.y * (inp.y > 0 ? speed * .5 : speed);
+    wantX = Math.cos(heading) * go; wantY = Math.sin(heading) * go;
+  } else if (Math.hypot(me.vx, me.vy) > 30) heading = Math.atan2(me.vy, me.vx);
+  me.vx += (wantX - me.vx) * ease; me.vy += (wantY - me.vy) * ease;
   cam.x += me.vx * dt; cam.y += me.vy * dt;
   me.r += (targetR() - me.r) * Math.min(1, dt * 5);
 
@@ -221,63 +234,106 @@ const circle = (x, y, r, color) => { g.fillStyle = color; g.beginPath(); g.arc(x
 const oval = (x, y, rx, ry, color, a = 0) => { g.fillStyle = color; g.beginPath(); g.ellipse(x, y, rx, ry, a, 0, TAU); g.fill(); };
 function line(x1, y1, x2, y2, color, w) { g.strokeStyle = color; g.lineWidth = w; g.lineCap = 'round'; g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke(); }
 
-// Each draws itself inside a circle of radius 1.
+// Each draws itself inside a circle of radius 1. Every stage has a few different looks.
+const ring = (x, y, rx, ry, a, color, w) => { g.strokeStyle = color; g.lineWidth = w; g.beginPath(); g.ellipse(x, y, rx, ry, a, 0, TAU); g.stroke(); };
+function shape(color, pts) { g.fillStyle = color; g.beginPath(); for (let i = 0; i < pts.length; i += 2) g.lineTo(pts[i], pts[i + 1]); g.fill(); }
+function orbit(tilt, a, c) {
+  ring(0, 0, 1, .36, tilt, c(75), .07);
+  const x = Math.cos(a), y = Math.sin(a) * .36;
+  circle(x * Math.cos(tilt) - y * Math.sin(tilt), x * Math.sin(tilt) + y * Math.cos(tilt), .13, '#fff');
+}
+function legs(spin, x, reach) {
+  for (let i = -1; i <= 1; i++) { const w = Math.sin(spin * 10 + i) * .08; line(-x, i * .4, -reach, i * .55 + w, '#000', .12); line(x, i * .4, reach, i * .55 - w, '#000', .12); }
+}
+function spikes(color, n, inner, outer, turn) {
+  g.fillStyle = color; g.beginPath();
+  for (let i = 0; i < n * 2; i++) { const a = i / (n * 2) * TAU + turn, r = i % 2 ? inner : outer; g.lineTo(Math.cos(a) * r, Math.sin(a) * r); }
+  g.fill();
+}
+function swirl(x, y, r, arms, turn, color) {          // a little spiral galaxy
+  for (let arm = 0; arm < arms; arm++) for (let i = 0; i < 9; i++) {
+    const d = r * (.15 + i * .1), a = arm * TAU / arms + i * .38 + turn;
+    circle(x + Math.cos(a) * d, y + Math.sin(a) * d, r * (.17 - i * .012), color(72 + (i % 3) * 8));
+  }
+  circle(x, y, r * .28, '#fff6c8');
+}
+function web(c, spin, nodes) {                        // galaxies strung along glowing threads
+  oval(0, 0, 1.08, 1.08, c(45).replace('hsl', 'hsla').replace(')', ',.16)'));
+  nodes.forEach(([x, y], i) => { const [a, b] = nodes[(i + 1) % nodes.length]; line(x, y, a, b, c(55), .07); line(x, y, 0, 0, c(45), .05); });
+  nodes.forEach(([x, y], i) => {
+    for (let k = 0; k < 5; k++) { const a = k * 2.4 + i + spin * .5; circle(x + Math.cos(a) * .17, y + Math.sin(a) * .17, .055, c(82)); }
+    circle(x, y, .1, '#fff6c8');
+  });
+  circle(0, 0, .24, '#fff6c8');
+}
 const ART = [
-  function atom(c, spin) {
-    for (let i = 0; i < 3; i++) {
-      const tilt = i * Math.PI / 3;
-      g.strokeStyle = c(75); g.lineWidth = .07; g.beginPath(); g.ellipse(0, 0, 1, .36, tilt, 0, TAU); g.stroke();
-      const a = spin * 3 + i * 2, x = Math.cos(a), y = Math.sin(a) * .36;
-      circle(x * Math.cos(tilt) - y * Math.sin(tilt), x * Math.sin(tilt) + y * Math.cos(tilt), .13, '#fff');
-    }
-    circle(0, 0, .52, c(58));
-  },
-  function molecule(c, spin) {
-    g.rotate(Math.sin(spin) * .4);
-    line(0, 0, -.62, .42, '#ccd', .16); line(0, 0, .62, .42, '#ccd', .16);
-    circle(-.62, .42, .36, c(78)); circle(.62, .42, .36, c(78)); circle(0, -.1, .64, c(55));
-  },
-  function cell(c, spin) {
-    g.fillStyle = c(62); g.beginPath();
-    for (let i = 0; i <= 24; i++) { const a = i / 24 * TAU, r = .92 + .08 * Math.sin(a * 5 + spin * 4); g.lineTo(Math.cos(a) * r, Math.sin(a) * r); }
-    g.fill(); circle(0, 0, .68, c(72)); circle(.3, .3, .26, c(42)); circle(-.42, .3, .1, c(48));
-  },
-  function bug(c, spin) {
-    for (let i = -1; i <= 1; i++) { const w = Math.sin(spin * 10 + i) * .08; line(-.5, i * .4, -1, i * .55 + w, '#000', .12); line(.5, i * .4, 1, i * .55 - w, '#000', .12); }
-    circle(0, -.62, .36, '#222'); circle(0, .1, .74, c(52)); line(0, -.6, 0, .82, '#222', .08);
-    for (const [x, y] of [[-.35, -.1], [.35, -.1], [-.3, .4], [.3, .4]]) circle(x, y, .14, '#222');
-  },
-  function dino(c, spin) {
-    line(-.4, .25, -1, -.05 + Math.sin(spin * 3) * .1, c(42), .28);
-    line(-.25, .4, -.35, .9, c(34), .24); line(.25, .4, .3, .9, c(34), .24);
-    oval(-.05, .15, .68, .5, c(46)); line(.3, 0, .55, -.45, c(46), .4); oval(.66, -.55, .36, .27, c(46));
-    for (let i = 0; i < 4; i++) circle(-.55 + i * .27, -.27 - (i === 1 || i === 2 ? .07 : 0), .12, c(68));
-  },
-  function mountain(c) {
-    g.fillStyle = c(36, 30); g.beginPath(); g.moveTo(-1, .75); g.lineTo(-.45, -.15); g.lineTo(0, -.95); g.lineTo(.5, -.1); g.lineTo(1, .75); g.fill();
-    g.fillStyle = '#fff'; g.beginPath(); g.moveTo(-.33, -.36); g.lineTo(0, -.95); g.lineTo(.33, -.38); g.lineTo(.12, -.45); g.lineTo(0, -.3); g.lineTo(-.14, -.46); g.fill();
-  },
-  function moon(c) {
-    circle(0, 0, 1, c(72, 10));
-    for (const [x, y, r] of [[-.4, -.35, .24], [.35, .1, .3], [-.2, .5, .17], [.3, -.55, .14]]) circle(x, y, r, c(55, 10));
-  },
-  function planet(c) {
-    circle(0, 0, .8, c(52)); oval(-.25, -.25, .32, .2, c(70), .5); oval(.22, .3, .38, .17, c(36), -.3);
-    g.strokeStyle = c(80); g.lineWidth = .1; g.beginPath(); g.ellipse(0, 0, 1.18, .3, -.35, -.25, Math.PI + .25); g.stroke();
-  },
-  function star(c, spin) {
-    g.fillStyle = '#ffb000'; g.beginPath();
-    for (let i = 0; i < 24; i++) { const a = i / 24 * TAU + spin * .5, r = i % 2 ? .78 : 1.08; g.lineTo(Math.cos(a) * r, Math.sin(a) * r); }
-    g.fill(); circle(0, 0, .76, '#ffe34d'); circle(0, 0, .56, '#fff3a0');
-  },
-  function galaxy(c, spin) {
-    oval(0, 0, 1.05, 1.05, 'rgba(150,130,255,.14)');
-    for (let arm = 0; arm < 3; arm++) for (let i = 0; i < 14; i++) {
-      const d = .12 + i * .066, a = arm * TAU / 3 + i * .27 + spin * .8;
-      circle(Math.cos(a) * d, Math.sin(a) * d, .15 - i * .007, c(72 + (i % 3) * 8));
-    }
-    circle(0, 0, .28, '#fff6c8');
-  },
+  [ // atoms
+    (c, spin) => { orbit(.5, spin * 3, c); orbit(2.1, spin * 3 + 2, c); orbit(-.8, spin * 3 + 4, c); circle(0, 0, .52, c(58)); },
+    (c, spin) => { ring(0, 0, .95, .95, 0, c(70), .07); circle(Math.cos(spin * 3) * .95, Math.sin(spin * 3) * .95, .15, '#fff'); circle(0, 0, .55, c(62)); },
+    (c, spin) => { ring(0, 0, 1, 1, 0, c(55), .05); orbit(0, spin * 4, c); orbit(Math.PI / 2, spin * 4 + 1, c); for (let i = 0; i < 6; i++) circle(Math.cos(i) * .32, Math.sin(i) * .32, .26, i % 2 ? c(48) : c(68)); },
+  ],
+  [ // molecules
+    (c, spin) => { g.rotate(Math.sin(spin) * .4); line(0, 0, -.62, .42, '#ccd', .16); line(0, 0, .62, .42, '#ccd', .16); circle(-.62, .42, .36, c(78)); circle(.62, .42, .36, c(78)); circle(0, -.1, .64, c(55)); },
+    (c, spin) => { g.rotate(spin * .4); for (let i = 0; i < 6; i++) { const a = i * TAU / 6, b = a + TAU / 6; line(Math.cos(a) * .72, Math.sin(a) * .72, Math.cos(b) * .72, Math.sin(b) * .72, '#ccd', .14); } for (let i = 0; i < 6; i++) circle(Math.cos(i * TAU / 6) * .72, Math.sin(i * TAU / 6) * .72, .27, c(i % 2 ? 75 : 55)); circle(0, 0, .42, c(65)); },
+    (c, spin) => { g.rotate(Math.sin(spin) * .3 - .3); const p = [[-.75, .3], [-.3, -.2], [.3, .2], [.75, -.3]]; for (let i = 0; i < 3; i++) line(...p[i], ...p[i + 1], '#ccd', .15); p.forEach(([x, y], i) => circle(x, y, i % 3 ? .42 : .3, c(i % 2 ? 72 : 54))); },
+  ],
+  [ // cells
+    (c, spin) => { g.fillStyle = c(62); g.beginPath(); for (let i = 0; i <= 24; i++) { const a = i / 24 * TAU, r = .92 + .08 * Math.sin(a * 5 + spin * 4); g.lineTo(Math.cos(a) * r, Math.sin(a) * r); } g.fill(); circle(0, 0, .68, c(72)); circle(.3, .3, .26, c(42)); circle(-.42, .3, .1, c(48)); },
+    (c, spin) => { line(-.8, 0, -1.3, Math.sin(spin * 9) * .3, c(70), .1); oval(0, 0, 1, .66, c(50)); oval(0, 0, .82, .5, c(66)); for (const x of [-.45, 0, .45]) circle(x, .3, .09, c(40)); },
+    (c) => { circle(0, 0, .95, c(46)); circle(0, 0, .74, c(56)); circle(0, .05, .46, c(49)); ring(0, 0, .84, .84, 0, c(68), .06); },
+  ],
+  [ // bugs: ladybug, bee, beetle
+    (c, spin) => { legs(spin, .5, 1); circle(0, -.62, .36, '#222'); circle(0, .1, .74, c(52)); line(0, -.6, 0, .82, '#222', .08); for (const [x, y] of [[-.35, -.1], [.35, -.1], [-.3, .4], [.3, .4]]) circle(x, y, .14, '#222'); },
+    (c, spin) => { const f = Math.sin(spin * 25) * .15; oval(-.7, -.4, .5, .28, 'rgba(220,240,255,.8)', .5 + f); oval(.7, -.4, .5, .28, 'rgba(220,240,255,.8)', -.5 - f); oval(0, .08, .62, .82, '#ffd23f'); for (const y of [.3, .62]) line(-.45, y, .45, y, '#222', .17); line(-.2, -.7, -.4, -1.05, '#222', .08); line(.2, -.7, .4, -1.05, '#222', .08); },
+    (c, spin) => { legs(spin, .5, 1.05); oval(0, .12, .66, .82, c(36)); oval(-.22, 0, .13, .5, c(62), .15); line(0, -.3, 0, .9, c(18), .07); circle(0, -.55, .42, c(26)); line(-.25, -.85, -.55, -1.1, '#222', .12); line(.25, -.85, .55, -1.1, '#222', .12); },
+  ],
+  [ // dinosaurs: long-neck, T. rex, stegosaurus, triceratops
+    (c, spin) => { line(-.4, .25, -1, -.05 + Math.sin(spin * 3) * .1, c(42), .26); line(-.25, .4, -.35, .9, c(34), .24); line(.25, .4, .3, .9, c(34), .24); oval(-.05, .2, .66, .44, c(46)); line(.3, 0, .6, -.75, c(46), .26); oval(.72, -.8, .28, .2, c(46)); },
+    (c, spin) => { line(-.3, .3, -1.05, .1 + Math.sin(spin * 3) * .1, c(40), .32); line(-.1, .4, -.2, .95, c(34), .28); line(.25, .4, .35, .95, c(34), .28); oval(-.05, .15, .55, .5, c(44)); oval(.35, -.4, .62, .46, c(48)); line(.4, .25, .7, .35, c(34), .1); },
+    (c, spin) => { for (let i = 0; i < 4; i++) { const x = -.55 + i * .36, y = -.22 - (i === 1 || i === 2 ? .2 : 0); shape(c(70), [x - .22, y + .1, x, y - .45, x + .22, y + .1]); } line(-.5, .3, -1.05, .35 + Math.sin(spin * 3) * .1, c(42), .22); line(-.3, .5, -.35, .9, c(34), .22); line(.3, .5, .35, .9, c(34), .22); oval(0, .22, .78, .5, c(46)); oval(.68, .25, .34, .27, c(52)); },
+    (c) => { line(-.35, .5, -.4, .92, c(34), .26); line(.35, .5, .4, .92, c(34), .26); circle(0, -.2, .78, c(66)); oval(0, .12, .6, .62, c(46)); for (const s of [-1, 1]) shape('#fff3d0', [s * .2, -.35, s * .62, -1.05, s * .46, -.25]); shape('#fff3d0', [-.13, .45, 0, .14, .13, .45]); },
+  ],
+  [ // mountains: snowy peak, volcano, twin peaks
+    (c) => { shape(c(36, 30), [-1, .75, -.45, -.15, 0, -.95, .5, -.1, 1, .75]); shape('#fff', [-.33, -.36, 0, -.95, .33, -.38, .12, -.45, 0, -.3, -.14, -.46]); },
+    (c, spin) => { shape(c(30, 35), [-1, .75, -.35, -.55, .35, -.55, 1, .75]); oval(0, -.55, .35, .1, '#ff7a1a'); line(-.1, -.55, -.3, .05, '#ff7a1a', .13); line(.15, -.55, .2, -.15, '#ffb000', .1); for (let i = 0; i < 3; i++) circle(Math.sin(spin * 2 + i) * .15, -.75 - i * .2, .15 + i * .05, 'rgba(210,210,220,.55)'); },
+    (c) => { shape(c(30, 30), [-.2, .75, .4, -.75, 1.05, .75]); shape(c(42, 30), [-1.05, .75, -.35, -.55, .45, .75]); shape('#fff', [-.52, -.23, -.35, -.55, -.14, -.21, -.34, -.3]); shape('#fff', [.22, -.34, .4, -.75, .58, -.33, .4, -.45]); },
+  ],
+  [ // moons: cratered, icy, volcanic
+    (c) => { circle(0, 0, 1, c(72, 10)); for (const [x, y, r] of [[-.4, -.35, .24], [.35, .1, .3], [-.2, .5, .17], [.3, -.55, .14]]) circle(x, y, r, c(55, 10)); },
+    (c) => { circle(0, 0, 1, c(88, 35)); for (const [a, b, d, e] of [[-.9, -.2, .7, -.6], [-.7, .6, .9, .2], [-.2, -.95, .25, .9], [-.95, .1, .3, .75]]) line(a, b, d, e, c(55, 45), .055); },
+    (c) => { circle(0, 0, 1, '#e8c547'); for (const [x, y, r] of [[-.4, -.3, .22], [.4, .25, .27], [-.15, .55, .16], [.3, -.55, .15]]) { circle(x, y, r, '#c96a1e'); circle(x, y, r * .45, '#40200c'); } },
+  ],
+  [ // planets: ringed, striped giant, Earth-like
+    (c) => { circle(0, 0, .8, c(52)); oval(-.25, -.25, .32, .2, c(70), .5); oval(.22, .3, .38, .17, c(36), -.3); g.strokeStyle = c(80); g.lineWidth = .1; g.beginPath(); g.ellipse(0, 0, 1.18, .3, -.35, -.25, Math.PI + .25); g.stroke(); },
+    (c) => { circle(0, 0, 1, c(62, 55)); for (const [y, w] of [[-.6, .72], [-.15, .95], [.33, .9], [.7, .6]]) line(-w, y, w, y, c(42, 55), .17); oval(.35, .33, .22, .14, c(78, 70)); },
+    () => { circle(0, 0, 1, '#2f7fe0'); oval(-.35, -.25, .42, .3, '#3fae4a', .6); oval(.3, .35, .35, .25, '#3fae4a', -.4); oval(.45, -.45, .2, .14, '#3fae4a'); oval(0, -.86, .42, .13, '#fff'); oval(-.15, .15, .5, .07, 'rgba(255,255,255,.7)', -.2); },
+  ],
+  [ // stars: yellow, red giant, blue-white
+    (c, spin) => { spikes('#ffb000', 12, .78, 1.08, spin * .5); circle(0, 0, .76, '#ffe34d'); circle(0, 0, .56, '#fff3a0'); },
+    (c, spin) => { circle(0, 0, 1.08 + Math.sin(spin * 2) * .04, 'rgba(255,80,40,.35)'); circle(0, 0, .92, '#ff6a2a'); for (let i = 0; i < 6; i++) circle(Math.cos(i * 2.4) * .55, Math.sin(i * 2.4) * .55, .17, '#ffa04a'); },
+    (c, spin) => { spikes('#8fd0ff', 4, .42, 1.25, spin * .3); circle(0, 0, .66, '#bfe4ff'); circle(0, 0, .46, '#fff'); },
+  ],
+  [ // star clusters: globular, open, ringed
+    (c, spin) => { circle(0, 0, 1.05, 'rgba(255,230,160,.14)'); for (let i = 0; i < 46; i++) { const d = Math.sqrt(i / 46), a = i * 2.4 + spin * .2; circle(Math.cos(a) * d, Math.sin(a) * d, .09 - d * .04, i % 4 ? '#ffe9a8' : c(72)); } circle(0, 0, .26, '#fff6c8'); },
+    (c, spin) => { circle(0, 0, 1.05, c(55).replace('hsl', 'hsla').replace(')', ',.18)')); for (const [x, y, r] of [[-.6, -.45, .24], [.55, -.55, .2], [.7, .3, .26], [-.15, .72, .2], [-.75, .3, .17], [.05, -.1, .34]]) { g.save(); g.translate(x, y); g.scale(r, r); spikes(c(82), 4, .4, 1.5, Math.sin(spin + x) * .3); g.restore(); } },
+    (c, spin) => { for (let i = 0; i < 14; i++) { const a = i * TAU / 14 + spin * .4; circle(Math.cos(a) * .9, Math.sin(a) * .9, i % 2 ? .1 : .15, i % 2 ? '#fff' : c(75)); } for (let i = 0; i < 14; i++) { const d = .1 + i * .035, a = i * 2.4; circle(Math.cos(a) * d, Math.sin(a) * d, .12, c(68 + i % 3 * 10)); } },
+  ],
+  [ // galaxies: spiral, barred spiral, elliptical, ring
+    (c, spin) => { oval(0, 0, 1.05, 1.05, 'rgba(150,130,255,.14)'); swirl(0, 0, 1.05, 3, spin * .8, c); },
+    (c, spin) => { g.rotate(spin * .5); line(-.45, 0, .45, 0, '#ffe9b0', .26); for (const s of [-1, 1]) for (let i = 0; i < 11; i++) { const a = i * .24, d = .45 + i * .05; circle(s * Math.cos(a) * d, s * Math.sin(a) * d, .15 - i * .008, c(70 + i % 3 * 8)); } circle(0, 0, .3, '#fff6c8'); },
+    (c) => { g.rotate(.5); oval(0, 0, 1.1, .75, c(72).replace('hsl', 'hsla').replace(')', ',.3)')); oval(0, 0, .82, .55, c(70)); oval(0, 0, .55, .37, c(83)); oval(0, 0, .28, .2, '#fff6c8'); },
+    (c, spin) => { ring(0, 0, .88, .88, 0, c(60), .16); for (let i = 0; i < 16; i++) { const a = i * TAU / 16 + spin * .5; circle(Math.cos(a) * .88, Math.sin(a) * .88, .11, i % 2 ? c(85) : c(70)); } circle(0, 0, .42, c(55)); circle(0, 0, .22, '#fff6c8'); },
+  ],
+  [ // galaxy clusters: crowd of galaxies around a big one
+    (c, spin) => { circle(0, 0, 1.1, 'rgba(255,90,170,.16)'); circle(0, 0, .42, c(70)); for (let i = 0; i < 5; i++) { const a = i * TAU / 5 + spin * .15; swirl(Math.cos(a) * .76, Math.sin(a) * .76, .33, 2, spin + i, c); } },
+    (c, spin) => { circle(0, 0, 1.1, 'rgba(90,160,255,.18)'); for (let i = 0; i < 18; i++) { const d = .25 + .78 * Math.sqrt(i / 18), a = i * 2.4 + spin * .12; oval(Math.cos(a) * d, Math.sin(a) * d, .16, .09, i % 3 ? c(76) : '#ffd9a0', i); } oval(0, 0, .42, .3, '#fff0c0', .4); },
+    (c, spin) => { circle(-.35, 0, .72, 'rgba(120,255,210,.15)'); circle(.4, .1, .65, 'rgba(255,150,90,.18)'); [[-.6, -.35, .35], [-.45, .45, .3], [.55, -.4, .28], [.6, .45, .36], [0, 0, .46]].forEach(([x, y, r], i) => swirl(x, y, r, 2, spin * .6 + i * 2, c)); },
+  ],
+  [ // superclusters: the cosmic web
+    (c, spin) => web(c, spin, [[-.8, -.45], [0, -.9], [.82, -.4], [.7, .62], [-.15, .88], [-.88, .35]]),
+    (c, spin) => web(c, spin, [[-.95, .1], [-.3, -.6], [.35, -.25], [.95, -.55], [.45, .7], [-.4, .5]]),
+    (c, spin) => web(c, spin, [[0, -.95], [.9, .55], [-.9, .55]]),
+  ],
 ];
 
 function eyes(angry, chomp) {
@@ -292,11 +348,11 @@ function eyes(angry, chomp) {
   else { g.strokeStyle = '#300'; g.lineWidth = .09; g.beginPath(); g.arc(0, .17, .28, .25, Math.PI - .25); g.stroke(); }
 }
 
-function creature(x, y, r, type, hue, spin, mood) {
+function creature(x, y, r, type, hue, spin, mood, look = 0) {
   g.save(); g.translate(x, y); g.scale(r, r);
   if (mood === 'angry') { circle(0, 0, 1.3, 'rgba(255,30,30,.35)'); hue = 0; }
   const c = (light, sat = 75) => `hsl(${hue},${sat}%,${light}%)`;
-  g.save(); ART[type](c, spin); g.restore();
+  g.save(); ART[type][look](c, spin); g.restore();
   if (mood) eyes(mood === 'angry', mood === 'chomp');
   g.restore();
 }
@@ -308,8 +364,13 @@ function text(str, x, y, size, color = '#fff', align = 'center') {
   g.strokeText(str, x, y, max); g.fillStyle = color; g.fillText(str, x, y, max);
 }
 
-function draw() {
-  g.fillStyle = STAGES[stage].bg; g.fillRect(0, 0, W, H);
+function dashed(x, y, r) { g.strokeStyle = 'rgba(255,255,255,.55)'; g.lineWidth = 2; g.setLineDash([6, 8]); g.beginPath(); g.arc(x, y, r, 0, TAU); g.stroke(); g.setLineDash([]); }
+const drawThing = (t, x, y, r) => {
+  creature(x, y, r, t.type, t.hunter ? 0 : t.hue, t.spin, t.hunter ? 'angry' : null, t.look);
+  if (t.r > me.r && !t.hunter) dashed(x, y, r * 1.15);       // too big to eat
+};
+
+function topView() {
   // Drifting dots show which way you're moving.
   g.fillStyle = 'rgba(255,255,255,.28)';
   for (let i = 0; i < 60; i++) {
@@ -318,11 +379,7 @@ function draw() {
     g.fillRect(x, y, 2 + i % 3, 2 + i % 3);
   }
   const sx = x => W / 2 + (x - cam.x) * U, sy = y => H / 2 + (y - cam.y) * U;
-  for (const t of things) {
-    creature(sx(t.x), sy(t.y), t.r * U, t.type, t.hunter ? 0 : t.hue, t.spin, t.hunter ? 'angry' : null);
-    // Too big to eat: dashed ring.
-    if (t.r > me.r && !t.hunter) { g.strokeStyle = 'rgba(255,255,255,.55)'; g.lineWidth = 2; g.setLineDash([6, 8]); g.beginPath(); g.arc(sx(t.x), sy(t.y), t.r * U * 1.15, 0, TAU); g.stroke(); g.setLineDash([]); }
-  }
+  for (const t of things) drawThing(t, sx(t.x), sy(t.y), t.r * U);
   for (const s of sparks) circle(sx(s.x), sy(s.y), 3.5 * U, `hsla(${s.hue},90%,70%,${s.t * 2})`);
   if (!safe || Math.floor(safe * 8) % 2) {
     g.strokeStyle = '#7CFF6B'; g.lineWidth = 3; g.beginPath(); g.arc(W / 2, H / 2, me.r * U * 1.2, 0, TAU); g.stroke();
@@ -333,16 +390,78 @@ function draw() {
     const x = sx(t.x), y = sy(t.y);
     if (x < 0 || x > W || y < 0 || y > H) text('❗', clamp(x, 18, W - 18), clamp(y, 100, H - 18), 26, '#f55');
   }
+}
+
+// First person: you look out of your own eyes. "ahead" is distance in front, "side" is distance to the right.
+function relative(x, y) {
+  const dx = x - cam.x, dy = y - cam.y, c = Math.cos(heading), s = Math.sin(heading);
+  return {ahead: dx * c + dy * s, side: dy * c - dx * s};
+}
+function firstView() {
+  const f = clamp(W * .75, H * .45, H * .9), horizon = H * .48;
+  const back = me.r * 1.6, height = 46;              // your eyes sit just behind and above your middle
+  const project = (x, y) => {
+    const p = relative(x, y), z = p.ahead + back;
+    return z < 12 ? null : {x: W / 2 + f * p.side / z, y: horizon, z, k: f / z};
+  };
+  // Stars far away turn with you.
+  g.fillStyle = 'rgba(255,255,255,.35)';
+  const span = TAU * f;
+  for (let i = 0; i < 160; i++) {
+    const x = ((i * 137.5 - heading * f) % span + span) % span;
+    if (x < W) g.fillRect(x, (i * 89.3 + i * i * 7) % H, 1 + i % 3, 1 + i % 3);
+  }
+  // A grid of dots underneath shows you moving.
+  const gap = 70, gx = Math.round(cam.x / gap) * gap, gy = Math.round(cam.y / gap) * gap;
+  for (let i = -9; i <= 9; i++) for (let j = -9; j <= 9; j++) {
+    const p = project(gx + i * gap, gy + j * gap);
+    if (!p || p.z > 620) continue;
+    circle(p.x, horizon + height * p.k, Math.min(5, 2 * p.k), `rgba(255,255,255,${.4 * (1 - p.z / 620)})`);
+  }
+  const seen = [...things.map(t => ({t, p: project(t.x, t.y)})), ...sparks.map(s => ({s, p: project(s.x, s.y)}))]
+    .filter(o => o.p).sort((a, b) => b.p.z - a.p.z);
+  for (const {t, s, p} of seen) {
+    if (s) { circle(p.x, p.y, Math.min(9, 3 * p.k), `hsla(${s.hue},90%,70%,${s.t * 2})`); continue; }
+    const r = t.r * p.k;
+    if (p.x < -r * 2 || p.x > W + r * 2) continue;
+    g.globalAlpha = clamp((720 - p.z) / 200, 0, 1) * (p.z < back ? clamp((p.z - 12) / back, 0, 1) : 1);   // fade in far off
+    drawThing(t, p.x, p.y + t.lift * p.k * clamp((p.z - back) / 250, 0, 1), r);   // far things float high and low
+    g.globalAlpha = 1;
+  }
+  // Your own mouth at the bottom of the screen chomps when you eat.
+  const open = me.face ? .15 : 1, teeth = 9, w = W / teeth, th = Math.min(34, H * .06) * (me.face ? 2.4 : 1);
+  for (let i = 0; i < teeth; i++) {
+    const dip = Math.pow((i + .5) / teeth * 2 - 1, 2) * 26;
+    shape('rgba(255,255,255,.9)', [i * w, H, i * w + w / 2, H - th - dip, i * w + w, H]);
+  }
+  if (safe > 2.5) { g.fillStyle = 'rgba(255,0,0,.25)'; g.fillRect(0, 0, W, H); }
+  radar(open);
+}
+// The radar shows what's all around you: you're in the middle, the top is straight ahead.
+function radar() {
+  const R = clamp(Math.min(W, H) * .15, 48, 80), x = W - R - 10, y = 112 + R, range = 520;
+  circle(x, y, R, 'rgba(0,0,0,.55)'); ring(x, y, R, R, 0, '#7CFF6B', 2);
+  shape('#7CFF6B', [x - 6, y + 6, x, y - 8, x + 6, y + 6]);
+  for (const t of things) {
+    const p = relative(t.x, t.y), d = Math.hypot(p.ahead, p.side), k = Math.min(1, range / d) * R / range;
+    if (d > range && !t.hunter) continue;
+    circle(x + p.side * k, y - p.ahead * k, t.hunter ? 5 : 3, t.r > me.r ? (t.hunter ? '#ff3b3b' : '#999') : '#ffd23f');
+  }
+}
+
+function draw() {
+  g.fillStyle = STAGES[stage].bg; g.fillRect(0, 0, W, H);
+  firstPerson ? firstView() : topView();
   if (stick) { circle(stick.x0, stick.y0, 46, 'rgba(255,255,255,.12)'); const [dx, dy] = stickVector(); circle(stick.x0 + dx * 46, stick.y0 + dy * 46, 22, 'rgba(255,255,255,.4)'); }
 
   if (state !== 'ready') {
     text(`⏱ ${timeText(clock)}`, 12, 22, 22, '#fff', 'left');
     text(`Score ${score().toLocaleString('en-US')}`, W - 12, 22, 22, '#ffd23f', 'right');
-    text(`${STAGES[stage].name} · ${realSize()} wide`, W / 2, 52, 16);
-    const part = stage === LAST ? galaxies / GALAXIES_TO_WIN : grow, bw = Math.min(360, W - 32), bx = (W - bw) / 2;
+    text(`${STAGES[stage].name} · ${realSize()}`, W / 2, 52, 16);
+    const part = stage === LAST ? finals / FINALS_TO_WIN : grow, bw = Math.min(360, W - 32), bx = (W - bw) / 2;
     g.fillStyle = 'rgba(0,0,0,.45)'; g.fillRect(bx, 66, bw, 12);
     g.fillStyle = '#7CFF6B'; g.fillRect(bx, 66, bw * clamp(part, 0, 1), 12);
-    text(stage === LAST ? `Galaxies eaten: ${galaxies} / ${GALAXIES_TO_WIN}` : `Next: ${STAGES[stage + 1].name}`, W / 2, 92, 14);
+    text(stage === LAST ? `Superclusters eaten: ${finals} / ${FINALS_TO_WIN}` : `Next: ${STAGES[stage + 1].name}`, W / 2, 92, 14);
   }
   if (state === 'play' && banner.t > 0) text(banner.text, W / 2, H * .3, 28, '#ffd23f');
   if (state === 'ready') {
@@ -352,28 +471,86 @@ function draw() {
   if (state === 'won') {
     g.fillStyle = 'rgba(0,0,0,.55)'; g.fillRect(0, 0, W, H);
     text('YOU ATE EVERYTHING!', W / 2, H * .36, 36, '#ffd23f');
-    text(`Time ${timeText(clock)}  ·  Best ${timeText(load('eatBest', clock))}`, W / 2, H * .36 + 48, 22);
+    text(`Time ${timeText(clock)}  ·  Best ${timeText(load('eatBest2', clock))}`, W / 2, H * .36 + 48, 22);
     text(`Score ${score().toLocaleString('en-US')}`, W / 2, H * .36 + 82, 22);
   }
 }
 
 // ---------- sound ----------
-let audio = null, muted = load('muted', false);
-function startAudio() { try { audio ||= new AudioContext(); audio.resume(); } catch {} }
-function tone(from, to, dur, type = 'sine', level = .15, delay = 0) {
-  if (!audio || muted) return;
-  const t = audio.currentTime + delay, o = audio.createOscillator(), v = audio.createGain();
-  o.type = type; o.frequency.setValueAtTime(from, t); o.frequency.exponentialRampToValueAtTime(to, t + dur);
-  v.gain.setValueAtTime(level, t); v.gain.exponentialRampToValueAtTime(.001, t + dur);
-  o.connect(v).connect(audio.destination); o.start(t); o.stop(t + dur);
+// Everything is made by the browser as it plays, so there are no sound files to load.
+let audio = null, out = null, hiss = null, muted = load('muted', false), musicOn = load('eatMusic', true);
+function startAudio() {
+  try {
+    if (!audio) {
+      audio = new AudioContext();
+      out = audio.createDynamicsCompressor(); out.connect(audio.destination);   // keeps loud moments from crackling
+      hiss = audio.createBuffer(1, audio.sampleRate, audio.sampleRate);
+      const d = hiss.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    }
+    audio.resume();
+  } catch {}
 }
+function note(from, to, dur, type, level, at) {
+  const o = audio.createOscillator(), v = audio.createGain();
+  o.type = type; o.frequency.setValueAtTime(from, at); o.frequency.exponentialRampToValueAtTime(to, at + dur);
+  v.gain.setValueAtTime(.001, at); v.gain.linearRampToValueAtTime(level, at + .012); v.gain.exponentialRampToValueAtTime(.001, at + dur);
+  o.connect(v).connect(out); o.start(at); o.stop(at + dur);
+}
+function burstNoise(from, to, dur, level, at) {
+  const src = audio.createBufferSource(), f = audio.createBiquadFilter(), v = audio.createGain();
+  src.buffer = hiss; f.type = 'bandpass'; f.Q.value = .8;
+  f.frequency.setValueAtTime(from, at); f.frequency.exponentialRampToValueAtTime(to, at + dur);
+  v.gain.setValueAtTime(level, at); v.gain.exponentialRampToValueAtTime(.001, at + dur);
+  src.connect(f).connect(v).connect(out); src.start(at); src.stop(at + dur);
+}
+const live = () => audio && !muted;
+function tone(from, to, dur, type = 'sine', level = .15, delay = 0) { if (live()) note(from, to, dur, type, level, audio.currentTime + delay); }
+function noise(from, to, dur, level = .2, delay = 0) { if (live()) burstNoise(from, to, dur, level, audio.currentTime + delay); }
+const run = (list, type, level, gap, dur) => list.forEach((f, i) => tone(f, f, dur, type, level, i * gap));
 const sfx = {
-  eat:    () => tone(300 + Math.random() * 100, 720, .09, 'triangle', .16),
-  ouch:   () => { tone(400, 60, .5, 'square', .14); tone(120, 40, .5, 'sine', .3); },
-  warn:   () => [0, .18].forEach(d => tone(160, 120, .12, 'sawtooth', .09, d)),
-  evolve: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, f, .16, 'triangle', .18, i * .09)),
-  win:    () => [523, 659, 784, 1047, 784, 1047].forEach((f, i) => tone(f, f, .22, 'square', .09, i * .15)),
+  // Bites sound deeper the bigger you are.
+  eat:    () => { const f = 520 - stage * 27 + Math.random() * 90; tone(f, f * 2.1, .09, 'triangle', .2); noise(2200, 500, .07, .18); },
+  feast:  () => { noise(1600, 200, .25, .4); run([392, 523, 784], 'square', .09, .07, .12); },
+  ouch:   () => { tone(400, 60, .5, 'square', .16); tone(120, 40, .5, 'sine', .35); noise(900, 120, .4, .4); },
+  warn:   () => [0, .18].forEach(d => tone(160, 120, .12, 'sawtooth', .12, d)),
+  growl:  () => { tone(85, 55, .35, 'sawtooth', .14); noise(300, 90, .35, .25); },
+  evolve: () => { noise(200, 5000, .7, .2); run([523, 659, 784, 1047, 1319], 'triangle', .2, .09, .22); },
+  start:  () => run([392, 523, 659, 784], 'square', .09, .08, .14),
+  swap:   () => { noise(500, 3500, .2, .25); tone(400, 900, .18, 'sine', .12); },
+  win:    () => run([523, 659, 784, 1047, 784, 1047, 1319, 1568], 'square', .1, .15, .28),
 };
+
+// ---------- music ----------
+// A looping tune in eighth notes: bass, soft chords and a melody over four chords.
+const CHORDS = [[0, 4, 7], [9, 12, 16], [5, 9, 12], [7, 11, 14]];
+const TUNES = [
+  [12, null, 16, 19, null, 16, 12, null,  21, null, 16, null, 12, 16, null, null,  17, null, 21, 24, null, 21, 17, null,  19, null, 23, null, 26, 23, 19, null],
+  [19, 16, null, 12, 16, null, 19, null,  24, null, 21, null, 16, null, 21, null,  21, 17, null, 12, 17, null, 21, null,  23, 26, null, 23, 19, null, 14, null],
+];
+let beat = 0, nextBeat = 0, growlIn = 0;
+const hz = n => 130.81 * Math.pow(2, n / 12);
+const chased = () => things.some(t => t.hunter && t.r > me.r && Math.hypot(t.x - cam.x, t.y - cam.y) < me.r * 7);
+function music() {
+  if (!audio || audio.state !== 'running') return;
+  const now = audio.currentTime;
+  if (state !== 'play' || muted || document.hidden) { nextBeat = now + .1; if (state !== 'play') beat = 0; return; }
+  const danger = chased();
+  if (danger && now > growlIn) { sfx.growl(); growlIn = now + 1.1; }
+  if (!musicOn) { nextBeat = now + .1; return; }
+  if (nextBeat < now) nextBeat = now + .05;
+  while (nextBeat < now + .25) {                        // schedule a little ahead so it never stutters
+    const bar = Math.floor(beat / 8) % 4, step = beat % 8, chord = CHORDS[bar], key = (stage * 5) % 7 - 3;
+    const length = 60 / (100 + stage * 3 + (danger ? 40 : 0)) / 2;   // faster as you grow, and when chased
+    if (step % 2 === 0) { const f = hz(chord[0] - 12 + key + (step === 4 ? 7 : 0)); note(f, f, length * 1.7, 'triangle', .13, nextBeat); }
+    if (step === 0) for (const n of chord) { const f = hz(n + key); note(f, f, length * 7.5, 'sine', .028, nextBeat); }
+    const m = TUNES[Math.floor(beat / 32) % 2][beat % 32];
+    if (m !== null) { const f = hz(m + key); note(f, f, length * 1.4, stage > 8 ? 'sine' : 'square', stage > 8 ? .07 : .028, nextBeat); }
+    if (step % 2) burstNoise(7000, 6000, .04, danger ? .12 : .05, nextBeat);
+    if (danger && step % 4 === 0) note(110, 45, .14, 'sine', .28, nextBeat);
+    beat++; nextBeat += length;
+  }
+}
+setInterval(music, 60);
 
 // ---------- TiltaGo board ----------
 let device = null, raw = null, zero = null;
@@ -443,8 +620,11 @@ addEventListener('keyup', e => keys.delete(e.key));
 addEventListener('blur', () => { keys.clear(); stick = null; });
 
 // ---------- buttons and loop ----------
+const viewLabel = () => $('view').textContent = firstPerson ? 'View: 1st person' : 'View: top';
+$('view').onclick = () => { firstPerson = !firstPerson; save('eatFirstPerson', firstPerson); viewLabel(); stick = null; startAudio(); sfx.swap(); $('view').blur(); };
+viewLabel();
 $('start').onclick = () => {
-  startAudio(); newGame(); state = 'play'; stick = null;
+  startAudio(); newGame(); state = 'play'; beat = 0; sfx.start(); stick = null;
   $('start').textContent = 'Restart'; $('board').hidden = true; $('boardbtn').textContent = 'TiltaGo ▾'; $('status').hidden = true;
   $('start').blur();
 };
@@ -460,7 +640,11 @@ $('flipy').onclick = () => { flip.y *= -1; save('flip', flip); };
 const muteLabel = () => $('mute').textContent = muted ? 'Sound: off' : 'Sound: on';
 $('mute').onclick = () => { muted = !muted; save('muted', muted); startAudio(); muteLabel(); };
 muteLabel();
+const musicLabel = () => $('music').textContent = musicOn ? 'Music: on' : 'Music: off';
+$('music').onclick = () => { musicOn = !musicOn; save('eatMusic', musicOn); startAudio(); musicLabel(); $('music').blur(); };
+musicLabel();
 document.addEventListener('visibilitychange', () => {
+  if (audio) document.hidden ? audio.suspend() : audio.resume();
   if (!document.hidden && device?.gatt?.connected) navigator.wakeLock?.request('screen').catch(() => {});
 });
 
