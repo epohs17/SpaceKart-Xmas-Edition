@@ -200,7 +200,7 @@ const N = track.length, LAP = N * SEG;
 [[60,0],[230,.45],[venusAt+330,-.45],[shipStart+130,.4],[shipStart+260,-.4],[N-190,0],...corks.map((c, k) => [c.at + 55, k % 2 ? .35 : -.35]), [orcusAt + 60, -.4], [orcusAt + 130, .4]]
   .forEach(([at, x]) => { for (let i = 0; i < 9; i++) track[(at + i) % N].pad = x; });
 // Icy comet chunks in the Oort cloud: steer between them.
-const chunks = [-.45, .4, 0, -.55, .5, -.1, .3, -.35, .55, .05, -.5, .45, -.15, .3, -.4, .55, 0, -.3].map((x, k) => ({at: oortAt + 60 + k * 36, x, hit: -1}));
+const chunks = [-.45, .4, 0, -.55, .5, -.1, .3, -.35, .55, .05, -.5, .45, -.15, .3, -.4, .55, 0, -.3].map((x, k) => ({at: oortAt + 60 + k * 36, x, now: x, hit: -1}));
 // Special tricks far from the Sun.
 const surfAt = oortAt + 90, SURF = 2.6;          // grab a comet's tail and ride it
 const surfX = () => Math.sin(clock * 1.3) * .5;
@@ -376,12 +376,12 @@ function lineUp() {
   clock = 0; place = 4;
   heckle = Math.floor(Math.random() * TAUNTS.length);   // each race starts somewhere new in the list
   sky = Math.floor(Math.random() * 100000);
-  rivals.forEach(r => { r.spin = 0; r.safe = 0; r.held = 0; r.ufo = 0; r.beamed = {}; r.dumped = 0; r.fly = 0; r.branch = 0; r.surf = 0; });
+  rivals.forEach(r => { r.spin = 0; r.safe = 0; r.held = 0; r.ufo = 0; r.star = 0; r.beamed = {}; r.dumped = 0; r.fly = 0; r.branch = 0; r.surf = 0; });
   gifts.forEach(q => q.hit = -1);
   candies.forEach(q => q.got = -1);
   kids.forEach(q => q.hit = q.thrown = -1);
   zappers.forEach(q => q.fired = -1);
-  chunks.forEach(q => q.hit = -1);
+  chunks.forEach(q => { q.hit = -1; q.now = q.x; });
   waves.forEach(q => q.hit = -1);
   if (net && net.id !== null) {                    // side by side on the start line
     const lane = id => [-.45, .45, -.15, .15][id];
@@ -762,10 +762,15 @@ function mischief(dt, before, now, thisLap) {
     if (q.thrown === thisLap && old > 30 && gap <= 30 && Math.abs(me.x - q.aim) < .24) { me.blur = 2.8; sfx.splat(); }
     if (q.hit !== thisLap && cross(q.at) && Math.abs(me.x - q.x) < .22) { q.hit = thisLap; me.v *= .75; sfx.bump(); say((kids.indexOf(q) + thisLap) % 2 ? 'My bones!' : 'Owie!'); }
   }
-  for (const q of chunks)
-    if (q.hit !== thisLap && cross(q.at) && Math.abs(me.x - q.x) < .22) {
-      q.hit = thisLap; me.v *= .6; me.boost = 0; me.kick = (me.x > q.x ? 1 : -1) * 1.8; sfx.rock();
+  for (const q of chunks) {
+    const gap = q.at - now;
+    if (gap > 90 || gap < -10) q.now = q.x;                      // back where it started once you're past
+    else if (gap > 8 && !me.surf)                                // drifts after you, then holds so you can dodge
+      q.now = clamp(q.now + clamp(me.x - q.now, -.22 * dt, .22 * dt), q.x - .25, q.x + .25);
+    if (q.hit !== thisLap && cross(q.at) && Math.abs(me.x - q.now) < .22) {
+      q.hit = thisLap; me.v *= .6; me.boost = 0; me.kick = (me.x > q.now ? 1 : -1) * 1.8; sfx.rock();
     }
+  }
   flocks.forEach((at, f) => {
     if (!cross(at)) return;
     for (let i = 0; i < PENGUINS; i++)
@@ -789,8 +794,58 @@ function takeFork() {                             // lean left or right of the m
   for (const r of rivals) if (!r.remote) r.branch = track[Math.floor(r.d / SEG) % N].fork ? (r.lane < 0 ? -1 : 1) : 0;
 }
 
-// Makemake's shortcut: a small ring by one edge that drifts about. Hit it and you blast
-// through a star. Its colour and size change from race to race.
+// Makemake's shortcut: a small ring by one edge that drifts about. Drive through it and you
+// blast through a star, coming out past our Sun. The star changes from race to race.
+const STARS = [
+  ['WHITE DWARF', '#dbe6ff', '#ffffff', .4], ['RED DWARF', '#ff5a36', '#ffb199', .55], ['ORANGE DWARF', '#ff9a3c', '#ffd2a1', .72],
+  ['YELLOW DWARF', '#ffd83a', '#fff6c2', .9], ['WHITE STAR', '#cfdcff', '#ffffff', 1.05], ['BLUE GIANT', '#4f9dff', '#d4ecff', 1.25],
+  ['ORANGE GIANT', '#ff8a1f', '#ffc98a', 1.4], ['BLUE SUPERGIANT', '#6f8cff', '#e4ebff', 1.55], ['RED SUPERGIANT', '#e3362c', '#ff9d8a', 1.7],
+];
+const star = () => STARS[(sky || 0) % STARS.length];
+const aStar = () => `${/^[AO]/.test(star()[0]) ? 'AN' : 'A'} ${star()[0]}`;
+const gateAt = mkAt + 120, RIDE_STAR = 10;
+const gateSide = () => heckle % 2 ? 1 : -1;
+const gateX = () => gateSide() * (.55 + .08 * Math.sin(clock * 1.6));
+function enterStar() {
+  me.star = RIDE_STAR; me.from = me.d; me.to = me.d - (me.d % LAP) + LAP + 5 * SEG;   // out just past the finish line
+  me.spin = me.blur = me.wobble = me.boost = me.pop = me.kick = me.slide = 0; me.skid = false; me.clouds = [];
+  sfx.boost(); sfx.heavy();
+}
+function starRide(dt, input) {
+  me.star = Math.max(0, me.star - dt);
+  me.x = clamp(me.x + input.steer * 1.8 * dt, -.75, .75);
+  me.d = me.from + (me.to - me.from) * (1 - me.star / RIDE_STAR); me.v = VMAX;
+  if (!me.star) { me.boost = 1.5; me.flash = .9; sfx.bells(); sfx.boost(); }
+}
+function starScene() {
+  const [, main, pale, size] = star(), now = performance.now() / 1000, horizon = H * .45, k = 1 - me.star / RIDE_STAR;
+  g.fillStyle = '#0b0d26'; g.fillRect(0, 0, W, H);
+  g.fillStyle = main; g.globalAlpha = .35; g.fillRect(0, 0, W, H); g.globalAlpha = 1;
+  g.strokeStyle = pale; g.lineWidth = 2;
+  for (let i = 0; i < 60; i++) {                    // streaks rushing past
+    const turn = i * 2.4, t = (now * 1.8 + i * .137) % 1, from = H * .1 + t * W * .7;
+    g.beginPath(); g.moveTo(W/2 + Math.cos(turn) * from, horizon + Math.sin(turn) * from);
+    g.lineTo(W/2 + Math.cos(turn) * (from + 20 + t * 70), horizon + Math.sin(turn) * (from + 20 + t * 70)); g.stroke();
+  }
+  const r = H * .12 * size * (1 + k);
+  g.globalAlpha = .45; disc(main, W/2, horizon, r * 1.5 + Math.sin(now * 8) * 5); g.globalAlpha = 1;
+  disc(main, W/2, horizon, r); disc(pale, W/2, horizon, r * .65);
+  for (let i = 11; i >= 0; i--) {                   // a ribbon of starlight
+    const depth = n => Math.min(1, 1 / (n + 1 - (now * 6) % 1) * 1.1), a = depth(i), b = depth(i + 1);
+    const y = z => horizon + z * (H - horizon), x = z => W/2 - me.x * z * W * .45, w = z => z * W * .5;
+    const band = (i + Math.floor(now * 6)) % 2;
+    quad(band ? main : pale, x(a), y(a), w(a) * 1.12, x(b), y(b), w(b) * 1.12);
+    quad(band ? '#2a2150' : '#342a61', x(a), y(a), w(a), x(b), y(b), w(b));
+  }
+  const pw = kartSize() * W;
+  kart(W/2, H * .9, pw, me.color, readInput().steer, true, 'deer', false);
+}
+// The way in, drawn at the roadside.
+function gate(at) {
+  const x = at.x + gateX() * at.w, y = at.y - at.w * .3, now = performance.now() / 1000, q = .7 + .3 * star()[3];
+  [[.34, star()[1]], [.27, star()[2]], [.17, '#2a2150']].forEach(([k, color]) => disc(color, x, y, at.w * k * q));
+  for (let i = 0; i < 6; i++) disc('#fff', x + Math.cos(now * 4 + i) * at.w * .3 * q, y + Math.sin(now * 4 + i) * at.w * .3 * q, at.w * .025);
+}
 // How fast time and distance go for a kart: faster than light, comet surfing, or Sedna's slow motion.
 const warp = r => inStretch(r.d, ftlAt, FTL) ? 4 : rocketing(r) ? 1.6 : r.surf ? 2 : inStretch(r.d, sednaAt, 200) ? .6 : 1;
 
@@ -896,6 +951,22 @@ function bump(r, dt) {
       if (me.d < r.d && me.v > r.v) { me.v = r.v * .9; sfx.bump(); }
     }
 }
+function runRivals(dt) {
+  for (const r of rivals) {
+    if (r.remote) { if (!me.star) bump(r, dt); continue; }          // other players run on their own phones
+    // Gentle catch-up: rivals ease off when far ahead and push when far behind.
+    const gap = r.d - me.d, help = gap > 6000 ? .95 : gap < -6000 ? 1.07 : 1;
+    r.v += clamp(VMAX * r.skill * help * (heavyAt(r.d) ? .72 : 1) - r.v, -6000 * dt, 4500 * dt);
+    r.d += r.v * warp(r) * dt;
+    r.x = r.lane + Math.sin(r.d / 9000 + r.lane * 7) * .2;
+    fire(r, dt);
+    yeti(r, dt);
+    saucer(r, dt);
+    comet(r, dt);
+    if (!me.star) bump(r, dt);
+  }
+  place = 1 + rivals.filter(r => r.finish || r.d > me.d).length;
+}
 function update(dt) {
   if (state === 'count') {
     const before = Math.ceil(countdown);
@@ -908,6 +979,7 @@ function update(dt) {
   clock += dt;
   const input = readInput();
   const seg = track[Math.floor(me.d / SEG) % N];
+  if (me.star) { starRide(dt, input); runRivals(dt); return; }
 
   const flying = flyingAt(me.d) || me.pop > 0;
   me.shake = Math.max(0, me.shake - dt);
@@ -979,6 +1051,8 @@ function update(dt) {
       if (prev < q.at + WEDGE && lip >= q.at + WEDGE && Math.abs(me.x - q.x) < .34 && !me.spin) { me.pop = POP; me.popIce = !!q.ice; sfx.jump(); }
   }
   takeFork();
+  const gap0 = (me.d % LAP) / SEG;
+  if (!me.fly && !flying && gap0 >= gateAt && gap0 < gateAt + 8 && Math.abs(me.x - gateX()) < .33) { enterStar(); return; }
   if (fire(me, dt)) { me.boost = 0; sfx.burn(); sfx.spin(); }
   yeti(me, dt);
   saucer(me, dt);
@@ -1030,20 +1104,7 @@ function update(dt) {
   });
   if (lap > me.lap) { me.lap = lap; if (lap <= LAPS) sfx.lap(); }
 
-  for (const r of rivals) {
-    if (r.remote) { bump(r, dt); continue; }          // other players run on their own phones
-    // Gentle catch-up: rivals ease off when far ahead and push when far behind.
-    const gap = r.d - me.d, help = gap > 6000 ? .95 : gap < -6000 ? 1.07 : 1;
-    r.v += clamp(VMAX * r.skill * help * (heavyAt(r.d) ? .72 : 1) - r.v, -6000 * dt, 4500 * dt);
-    r.d += r.v * warp(r) * dt;
-    r.x = r.lane + Math.sin(r.d / 9000 + r.lane * 7) * .2;
-    fire(r, dt);
-    yeti(r, dt);
-    saucer(r, dt);
-    comet(r, dt);
-    bump(r, dt);
-  }
-  place = 1 + rivals.filter(r => r.finish || r.d > me.d).length;
+  runRivals(dt);
   if (me.d >= LAP * LAPS) {
     me.finish = clock;
     state = 'done'; (place === 1 ? sfx.win : sfx.finish)();
@@ -1355,7 +1416,6 @@ function santaFlyby() {
     }
   }
 }
-// Deep inside the shortcut star.
 // A spiral galaxy seen from outside: our Milky Way.
 function galaxy(x, y, r, turn) {
   const glow = g.createRadialGradient(x, y, 0, x, y, r * .5);
@@ -1724,6 +1784,7 @@ function gingerbread(x, y, s, wave = 0) {
 }
 function draw() {
   g.fillStyle = '#0b0d26'; g.fillRect(0, 0, W, H);
+  if (me.star) { starScene(); hud(); return; }
   if (nearLoop()) { loopScene(); return; }
   g.save();                                        // a hard landing rattles the screen
   if (me.shake) g.translate(Math.sin(me.shake * 90) * me.shake * 18, Math.cos(me.shake * 70) * me.shake * 26);
@@ -2041,7 +2102,7 @@ function draw() {
     });
   }
   if (!me.surf) for (const q of chunks) if (q.hit !== Math.floor((me.d + ahead(q.at * SEG)) / LAP))
-    add(ahead(q.at * SEG), at => iceChunk(at.x + q.x * at.w, at.y, at.w * .13, clock));
+    add(ahead(q.at * SEG), at => iceChunk(at.x + q.now * at.w, at.y, at.w * .13, clock));
   {
     const near = o => { const rel = ahead(o.at * SEG); return rel > -500 && rel < DRAW * SEG ? rel : null; };
     for (const o of scenery) { const rel = near(o); if (rel !== null) add(rel, at => creature(o.kind, at.x + o.x * at.w, at.y, at.w * .2, o.snowy, o.x > 0)); }
@@ -2063,6 +2124,7 @@ function draw() {
       disc('#e3260f', x, y, r * 1.5); disc('#ff8c1a', x, y, r); disc('#ffe566', x, y, r * .45);
     }
   }));
+  add(ahead(gateAt * SEG), gate);
   for (const q of zappers) {
     const rel = ahead(q.at * SEG), gap = rel / SEG;
     add(rel, at => {
@@ -2169,6 +2231,12 @@ function hud() {
   g.fillStyle = '#fff5'; g.fillRect(bx, by, bw, 4 * u);
   for (const r of [...rivals, me]) {
     g.fillStyle = r.color; g.beginPath(); g.arc(bx + bw * ((r.d % LAP) / LAP), by + 2 * u, 5 * u, 0, 7); g.fill();
+  }
+  if (me.star) { text(`SUPER SPEED THROUGH ${aStar()}!`, W/2, H * .2, 24); return; }
+  const toGate = gateAt - (me.d % LAP) / SEG;
+  if (state === 'race' && toGate > 0 && toGate < 110) {
+    text(gateSide() > 0 ? 'STAR SHORTCUT: HIT THE RING ▶' : '◀ STAR SHORTCUT: HIT THE RING', W/2, H * .4, 22);
+    text(`THROUGH ${aStar()}`, W/2, H * .5, 18);
   }
   const zoneNow = track[Math.floor(me.d / SEG) % N].zone, here2Ice = (me.d % LAP) / SEG;
   const slice = Math.floor(me.d / SEG) % N, world = track[slice].world;
