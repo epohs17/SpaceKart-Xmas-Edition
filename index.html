@@ -31,7 +31,13 @@
   </select>
   <button id="start">Start Race</button>
   <button id="multi">Multiplayer</button>
-  <a class="btn" href="eat.html" style="background:#7CFF6B">Eat Everything!</a>
+  <select id="game" aria-label="Change game" style="font:600 16px system-ui;border:0;border-radius:10px;padding:9px 8px;background:#343b73;color:#fff">
+    <option value="" selected disabled hidden>Change Game</option>
+    <option value="race">SpaceKart race</option>
+    <option value="stars">Star Ship</option>
+    <option value="maze">Space Maze</option>
+    <option value="eat">Eat Everything!</option>
+  </select>
   <button id="tv" class="alt">TV mode</button>
   <button id="touch" class="alt">Touch: off</button>
   <button id="mute" class="alt">Sound: on</button>
@@ -2322,6 +2328,10 @@ function resize() {
 }
 $('connect').onclick = connect;
 function boardMenu(open) { $('board').hidden = !open; $('boardbtn').setAttribute('aria-expanded', open); $('boardbtn').textContent = open ? 'TiltaGo ▴' : 'TiltaGo ▾'; }
+$('game').onchange = () => {
+  const pick = $('game').value; $('game').value = '';
+  if (pick !== 'race') location.href = pick === 'eat' ? 'eat.html' : 'space.html?game=' + pick;
+};
 $('boardbtn').onclick = () => boardMenu($('board').hidden);
 function begin() {
   if (!audio) startAudio();

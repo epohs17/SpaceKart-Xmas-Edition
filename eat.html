@@ -19,7 +19,12 @@
 <body>
 <div id="bar">
   <button id="start">Start</button>
-  <a class="btn alt" href="./">Comet Karts</a>
+  <select id="game" aria-label="Change game" style="font:600 16px system-ui;border:0;border-radius:10px;padding:9px 8px;background:#343b73;color:#fff">
+    <option value="" selected disabled hidden>Change Game</option>
+    <option value="race">SpaceKart race</option>
+    <option value="stars">Star Ship</option>
+    <option value="maze">Space Maze</option>
+  </select>
   <button id="mute" class="alt">Sound: on</button>
   <button id="boardbtn" class="alt" aria-expanded="false">TiltaGo ▾</button>
   <div id="board" hidden>
@@ -475,6 +480,10 @@ function frame(t) {
 new ResizeObserver(resize).observe(canvas);
 resize(); things = []; fill(true);
 requestAnimationFrame(frame);
+document.getElementById('game').onchange = e => {
+  const pick = e.target.value; e.target.value = '';
+  location.href = pick === 'race' ? 'index.html' : 'space.html?game=' + pick;
+};
 </script>
 </body>
 </html>
