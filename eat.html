@@ -815,7 +815,8 @@ function resize() {
 let last = 0;
 function frame(t) {
   const dt = clamp((t - last) / 1000 || 0, 0, .05); last = t;
-  update(dt); draw();
+  if (!window.asking) update(dt);
+  draw();
   requestAnimationFrame(frame);
 }
 new ResizeObserver(resize).observe(canvas);
@@ -862,6 +863,50 @@ document.getElementById('game').onchange = e => {
   if (!root.requestFullscreen) full.hidden = true;
   document.addEventListener('fullscreenchange', () => full.textContent = document.fullscreenElement ? 'Exit full screen' : 'Full screen');
 })();
+</script>
+<script>
+// ---------- "are you sure?" so a stray tap doesn't wipe out a match ----------
+(() => {
+  const css = document.createElement('style');
+  css.textContent = '#ask{position:fixed;inset:0;z-index:20;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.65)}#ask[hidden]{display:none}' +
+    '#ask div{background:#20234d;border-radius:18px;padding:22px;max-width:min(88vw,360px);text-align:center}#ask p{margin:0 0 18px;font:800 21px system-ui,sans-serif;color:#fff}' +
+    '#ask button{font:700 18px system-ui,sans-serif;border:0;border-radius:12px;padding:14px 18px;margin:5px;background:#ffd23f;color:#0b0d26}#ask .no{background:#7CFF6B}';
+  document.head.append(css);
+  const box = document.createElement('div');
+  box.id = 'ask'; box.hidden = true; box.setAttribute('role', 'dialog');
+  box.innerHTML = '<div><p></p><button class="no"></button><button class="yes"></button></div>';
+  document.body.append(box);
+  const [no, yes] = box.querySelectorAll('button');
+  window.asking = false;                      // the game pauses while this is true
+  window.closeAsk = () => { box.hidden = true; window.asking = false; };
+  window.ask = (question, yesLabel, noLabel, then) => {
+    box.querySelector('p').textContent = question; yes.textContent = yesLabel; no.textContent = noLabel;
+    no.onclick = closeAsk;
+    yes.onclick = () => { closeAsk(); then(); };   // runs inside the tap, so sound and full screen still work
+    box.hidden = false; window.asking = true;
+  };
+  const $ = id => document.getElementById(id);
+  // Ask first, but only while a match is going.
+  window.guardButton = (id, busy, question, yesLabel) => {
+    const el = $(id), act = el.onclick;
+    el.onclick = e => { el.blur(); busy() ? ask(question, yesLabel, 'Keep playing', () => act.call(el, e)) : act.call(el, e); };
+  };
+  window.guardMenu = (id, busy, question, yesLabel, current = () => '') => {
+    const el = $(id), act = el.onchange;
+    el.onchange = () => {
+      const picked = el.value, run = () => { el.value = picked; act.call(el, {target: el}); };
+      el.blur();
+      if (!busy()) return run();
+      el.value = current();                   // put the menu back until they say yes
+      ask(question, yesLabel, 'Keep playing', run);
+    };
+  };
+})();
+</script>
+<script>
+const inMatch = () => state === 'play';
+guardButton('start', inMatch, 'Start over? You will go back to being an atom.', 'Start over');
+guardMenu('game', inMatch, 'Leave this match and change games?', 'Change game');
 </script>
 </body>
 </html>
