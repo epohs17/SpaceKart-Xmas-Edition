@@ -22,7 +22,7 @@ Catch as many stars as you can in 60 seconds. The ship has inertia: turn it, fir
 
 ## Eat Everything!
 
-A second game in `eat.html`, opened from **Change Game**. Start as an atom, eat what is smaller, avoid the red hunters and grow into a supercluster. Lean the TiltaGo any direction, or drag a finger. The **View** button swaps between a top view and 1st person (left/right turns, forward moves). It has background music and sound effects, with **Music** and **Sound** buttons to turn them off.
+A second game in `eat.html`, opened from **Change Game**. Start as an atom, eat what is smaller, avoid the red hunters and grow into a universe, then eat 15 other universes (and see what happens after you win). Lean the TiltaGo any direction, or drag a finger. The **View** button swaps between a top view and 1st person (left/right turns, forward moves). It has background music and sound effects, with **Music** and **Sound** buttons to turn them off.
 
 ## Credits
 

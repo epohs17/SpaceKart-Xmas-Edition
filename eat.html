@@ -58,19 +58,23 @@ const STAGES = [
   {name: 'Molecule',      from: 3e-10,    to: 1e-8,    how: 'across', bg: '#16204a'},
   {name: 'Cell',          from: 1e-6,     to: 1e-4,    how: 'across', bg: '#0f3a3a'},
   {name: 'Bug',           from: 1e-3,     to: .1,      how: 'long',   bg: '#1d3b1b'},
-  {name: 'Dinosaur',      from: 1,        to: 35,      how: 'long',   bg: '#3d2f17'},
+  {name: 'Human',         from: .5,       to: 2.7,     how: 'tall',   bg: '#3a2440'},
+  {name: 'Dinosaur',      from: 3,        to: 35,      how: 'long',   bg: '#3d2f17'},
+  {name: 'Building',      from: 5,        to: 830,     how: 'tall',   bg: '#22344f'},
   {name: 'Mountain',      from: 1e3,      to: 3e4,     how: 'wide',   bg: '#27496b'},
   {name: 'Moon',          from: 4e5,      to: 5.2e6,   how: 'across', bg: '#14142a'},
-  {name: 'Planet',        from: 4.9e6,    to: 1.4e8,   how: 'across', bg: '#0c1030'},
+  {name: 'Planet',        from: 4.9e6,    to: 2e7,     how: 'across', bg: '#0c1030'},
+  {name: 'Gas giant',     from: 4.9e7,    to: 2.2e8,   how: 'across', bg: '#1f1430'},
   {name: 'Star',          from: 1.7e8,    to: 2e12,    how: 'across', bg: '#140a26'},
   {name: 'Star cluster',  from: 10*LY,    to: 400*LY,  how: 'across', bg: '#0d0c2a'},
   {name: 'Galaxy',        from: 3e3*LY,   to: 2e5*LY,  how: 'across', bg: '#08061a'},
   {name: 'Galaxy cluster',from: 6e6*LY,   to: 3e7*LY,  how: 'across', bg: '#0a0414'},
   {name: 'Supercluster',  from: 1e8*LY,   to: 5e8*LY,  how: 'across', bg: '#030208'},
+  {name: 'Universe',      from: 9.3e10*LY,to: 9.3e10*LY, how: 'across', bg: '#000000'},   // the part we can see
 ];
 const LAST = STAGES.length - 1;
-const FINALS_TO_WIN = 5;       // superclusters to eat to finish the game
-const PER_STAGE = 13;          // average meals to evolve. Bigger number = longer game.
+const FINALS_TO_WIN = 15;      // other universes to eat to finish the game
+const PER_STAGE = 10;          // average meals to evolve. Bigger number = longer game.
 const SMALL = 18, BIG = 40;    // your radius at the start and end of a stage (before screen scaling)
 
 // ---------- game state ----------
@@ -81,7 +85,7 @@ let me = {vx: 0, vy: 0, r: SMALL, face: 0};
 let cam = {x: 0, y: 0};        // you are always in the middle; the world moves
 let firstPerson = load('eatFirstPerson', false), heading = -Math.PI / 2;
 
-const targetR = () => stage === LAST ? SMALL + 12 + finals * 4.4 : SMALL + (BIG - SMALL) * grow;
+const targetR = () => stage === LAST ? SMALL + 12 + finals * 1.5 : SMALL + (BIG - SMALL) * grow;
 
 function score() {             // goes up with size
   const p = stage === LAST ? LAST + finals / FINALS_TO_WIN : stage + grow;
@@ -143,7 +147,7 @@ function evolve() {
   rescale(SMALL / me.r);
   // Old leftovers become small snacks in the new world.
   things = things.filter(t => !t.hunter && t.r < me.r * .9);
-  say(stage === LAST ? `SUPERCLUSTER! Eat ${FINALS_TO_WIN} to win!` : `You are now a ${STAGES[stage].name.toUpperCase()}!`);
+  say(stage === LAST ? `UNIVERSE! Eat ${FINALS_TO_WIN} other universes to win!` : `You are now a ${STAGES[stage].name.toUpperCase()}!`);
   sfx.evolve();
 }
 
@@ -155,9 +159,9 @@ function eat(t) {
     if (t.type !== LAST) return;
     finals++;
     if (finals >= FINALS_TO_WIN) {
-      state = 'won';
-      const best = load('eatBest2', 0);
-      if (!best || clock < best) save('eatBest2', clock);
+      state = 'finale'; show = {t: 0, step: 0, bits: [], splats: [], next: 0}; stick = null;
+      const best = load('eatBest3', 0);
+      if (!best || clock < best) save('eatBest3', clock);
       $('start').textContent = 'Play again';
       sfx.win();
     }
@@ -181,11 +185,44 @@ function chomped() {
   } else { grow = Math.max(0, grow); say('CHOMP! You shrank!'); }
 }
 
+// ---------- the victory scene: burp, "I won!", tummy rumble, and... blaaargh ----------
+let show = null;
+const T = {burp: 1.2, won: 3.0, rumble: 5.4, hold: 8.6, barf: 9.6, stop: 13.6, card: 15};
+function say_aloud(words) {
+  if (muted || !window.speechSynthesis) return;
+  const u = new SpeechSynthesisUtterance(words); u.pitch = 1.6; u.rate = .95; u.volume = 1;
+  speechSynthesis.cancel(); speechSynthesis.speak(u);
+}
+const vomitSpot = () => ({x: W / 2, y: H * .42 + Math.min(W, H) * .11});    // where the mouth is
+function finale(dt) {
+  show.t += dt;
+  const t = show.t, cues = [[T.burp, sfx.burp], [T.won, () => say_aloud('I won!')], [T.rumble, sfx.rumble], [T.rumble + 1.6, sfx.rumble], [T.hold, sfx.gulp], [T.barf, sfx.barf], [T.barf + 1.4, sfx.barf], [T.barf + 2.8, sfx.barf]];
+  while (show.step < cues.length && t >= cues[show.step][0]) cues[show.step++][1]();
+  // Everything you ate comes back, flying right at the camera.
+  if (t >= T.barf && t < T.stop) for (show.next -= dt; show.next <= 0; show.next += .012) {
+    const type = Math.floor(Math.random() * STAGES.length), a = rand(0, TAU), v = Math.sqrt(Math.random());
+    show.bits.push({age: 0, life: rand(.55, .95), dx: Math.cos(a) * v * .6, dy: Math.sin(a) * v * .6 + .08,
+                    type, look: Math.floor(Math.random() * ART[type].length), hue: rand(0, 360), goo: Math.random() < .55, spin: rand(0, TAU), size: rand(.7, 1.4)});
+  }
+  for (const b of show.bits) {
+    b.age += dt; b.spin += dt * 4;
+    if (b.age >= b.life && show.splats.length < 260) {        // hits the screen and sticks
+      const m = vomitSpot();
+      show.splats.push({x: m.x + b.dx * W * 1.1, y: m.y + b.dy * H * 1.1, r: Math.min(W, H) * rand(.04, .12), hue: rand(62, 100), drip: 0, seed: rand(0, TAU)});
+      if (Math.random() < .12) sfx.splat();
+    }
+  }
+  show.bits = show.bits.filter(b => b.age < b.life);
+  for (const sp of show.splats) sp.drip = Math.min(sp.r * 2.5, sp.drip + dt * sp.r * .5);
+  if (t >= T.card) state = 'won';
+}
+
 function burst(x, y, hue) {
   for (let i = 0; i < 9; i++) { const a = rand(0, TAU), v = rand(30, 140); sparks.push({x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: .5, hue}); }
 }
 
 function update(dt) {
+  if (state === 'finale') return finale(dt);
   if (state !== 'play') return;
   clock += dt; safe = Math.max(0, safe - dt); me.face = Math.max(0, me.face - dt); banner.t -= dt;
   const inp = readInput();
@@ -267,6 +304,30 @@ function web(c, spin, nodes) {                        // galaxies strung along g
   });
   circle(0, 0, .24, '#fff6c8');
 }
+function person(c, spin, skin, hair, style) {
+  const wave = Math.sin(spin * 5) * .15;
+  line(-.2, .55, -.3, 1, '#2b3a67', .22); line(.2, .55, .3, 1, '#2b3a67', .22);
+  line(-.3, .45, -.95, .3 + wave, skin, .16); line(.3, .45, .95, .3 - wave, skin, .16);
+  oval(0, .55, .42, .36, c(52));
+  if (style === 1) oval(0, -.1, .84, .8, hair);                    // long hair
+  if (style === 3) for (let i = 0; i < 7; i++) { const a = Math.PI + i * Math.PI / 6; circle(Math.cos(a) * .58, -.2 + Math.sin(a) * .55, .24, hair); }
+  circle(0, -.08, .66, skin);
+  if (style === 0 || style === 1) { g.fillStyle = hair; g.beginPath(); g.arc(0, -.1, .69, Math.PI * 1.08, Math.PI * 1.92); g.fill(); }
+  if (style === 2) { g.fillStyle = hair; g.beginPath(); g.arc(0, -.1, .69, Math.PI * 1.15, Math.PI * 1.85); g.fill(); circle(0, -.82, .24, hair); }
+}
+function bands(base, stripe, extra) {
+  circle(0, 0, 1, base);
+  for (const [y, w] of [[-.62, .7], [-.18, .93], [.3, .9], [.68, .64]]) line(-w, y, w, y, stripe, .17);
+  extra?.();
+}
+function bubble(c, spin, kind) {
+  circle(0, 0, 1.08, c(55).replace('hsl', 'hsla').replace(')', ',.25)'));
+  ring(0, 0, 1.08, 1.08, 0, c(80), .07); oval(-.55, -.62, .24, .11, 'rgba(255,255,255,.75)', -.7);
+  if (kind === 0) for (const [x, y] of [[-.45, .2], [.4, -.35], [.3, .5]]) swirl(x, y, .4, 2, spin + x * 5, c);
+  if (kind === 1) swirl(0, 0, .85, 4, spin * .7, c);
+  if (kind === 2) for (let i = 0; i < 30; i++) { const d = .9 * Math.sqrt(i / 30), a = i * 2.4 + spin * .3; circle(Math.cos(a) * d, Math.sin(a) * d, .07, i % 3 ? '#fff' : c(75)); }
+  if (kind === 3) { g.save(); g.scale(.8, .8); web(c, spin, [[-.8, -.45], [.1, -.9], [.85, .1], [.1, .8], [-.85, .4]]); g.restore(); }
+}
 const ART = [
   [ // atoms
     (c, spin) => { orbit(.5, spin * 3, c); orbit(2.1, spin * 3 + 2, c); orbit(-.8, spin * 3 + 4, c); circle(0, 0, .52, c(58)); },
@@ -288,11 +349,22 @@ const ART = [
     (c, spin) => { const f = Math.sin(spin * 25) * .15; oval(-.7, -.4, .5, .28, 'rgba(220,240,255,.8)', .5 + f); oval(.7, -.4, .5, .28, 'rgba(220,240,255,.8)', -.5 - f); oval(0, .08, .62, .82, '#ffd23f'); for (const y of [.3, .62]) line(-.45, y, .45, y, '#222', .17); line(-.2, -.7, -.4, -1.05, '#222', .08); line(.2, -.7, .4, -1.05, '#222', .08); },
     (c, spin) => { legs(spin, .5, 1.05); oval(0, .12, .66, .82, c(36)); oval(-.22, 0, .13, .5, c(62), .15); line(0, -.3, 0, .9, c(18), .07); circle(0, -.55, .42, c(26)); line(-.25, -.85, -.55, -1.1, '#222', .12); line(.25, -.85, .55, -1.1, '#222', .12); },
   ],
+  [ // humans
+    (c, spin) => person(c, spin, '#f1c27d', '#5a3418', 0),
+    (c, spin) => person(c, spin, '#c68642', '#1c1008', 1),
+    (c, spin) => person(c, spin, '#ffdbac', '#e8b33c', 2),
+    (c, spin) => person(c, spin, '#8d5524', '#111', 3),
+  ],
   [ // dinosaurs: long-neck, T. rex, stegosaurus, triceratops
     (c, spin) => { line(-.4, .25, -1, -.05 + Math.sin(spin * 3) * .1, c(42), .26); line(-.25, .4, -.35, .9, c(34), .24); line(.25, .4, .3, .9, c(34), .24); oval(-.05, .2, .66, .44, c(46)); line(.3, 0, .6, -.75, c(46), .26); oval(.72, -.8, .28, .2, c(46)); },
     (c, spin) => { line(-.3, .3, -1.05, .1 + Math.sin(spin * 3) * .1, c(40), .32); line(-.1, .4, -.2, .95, c(34), .28); line(.25, .4, .35, .95, c(34), .28); oval(-.05, .15, .55, .5, c(44)); oval(.35, -.4, .62, .46, c(48)); line(.4, .25, .7, .35, c(34), .1); },
     (c, spin) => { for (let i = 0; i < 4; i++) { const x = -.55 + i * .36, y = -.22 - (i === 1 || i === 2 ? .2 : 0); shape(c(70), [x - .22, y + .1, x, y - .45, x + .22, y + .1]); } line(-.5, .3, -1.05, .35 + Math.sin(spin * 3) * .1, c(42), .22); line(-.3, .5, -.35, .9, c(34), .22); line(.3, .5, .35, .9, c(34), .22); oval(0, .22, .78, .5, c(46)); oval(.68, .25, .34, .27, c(52)); },
     (c) => { line(-.35, .5, -.4, .92, c(34), .26); line(.35, .5, .4, .92, c(34), .26); circle(0, -.2, .78, c(66)); oval(0, .12, .6, .62, c(46)); for (const s of [-1, 1]) shape('#fff3d0', [s * .2, -.35, s * .62, -1.05, s * .46, -.25]); shape('#fff3d0', [-.13, .45, 0, .14, .13, .45]); },
+  ],
+  [ // buildings: skyscraper, house, castle
+    (c, spin) => { g.fillStyle = c(40, 40); g.fillRect(-.55, -.75, 1.1, 1.65); g.fillRect(-.3, -.95, .6, .2); line(0, -.95, 0, -1.2, '#ccd', .07); g.fillStyle = '#ffe9a0'; for (let y = 0; y < 5; y++) for (let x = 0; x < 3; x++) if ((x + y + Math.floor(spin / 2)) % 4) g.fillRect(-.41 + x * .31, -.62 + y * .29, .2, .17); },
+    (c) => { g.fillStyle = '#7a3b2a'; g.fillRect(.4, -.85, .22, .5); g.fillStyle = c(62); g.fillRect(-.72, -.25, 1.44, 1.1); shape(c(36), [-.95, -.2, 0, -1, .95, -.2]); g.fillStyle = '#6a3b1f'; g.fillRect(-.18, .42, .36, .43); g.fillStyle = '#bfe8ff'; g.fillRect(-.6, .02, .3, .3); g.fillRect(.3, .02, .3, .3); },
+    (c) => { g.fillStyle = c(66, 15); g.fillRect(-.6, -.2, 1.2, 1.05); for (const x of [-.95, .55]) { g.fillRect(x, -.55, .4, 1.4); shape(c(45), [x - .07, -.55, x + .2, -1.05, x + .47, -.55]); } for (let i = 0; i < 4; i++) g.fillRect(-.52 + i * .3, -.38, .17, .2); oval(0, .85, .24, .4, '#40200c'); },
   ],
   [ // mountains: snowy peak, volcano, twin peaks
     (c) => { shape(c(36, 30), [-1, .75, -.45, -.15, 0, -.95, .5, -.1, 1, .75]); shape('#fff', [-.33, -.36, 0, -.95, .33, -.38, .12, -.45, 0, -.3, -.14, -.46]); },
@@ -306,8 +378,13 @@ const ART = [
   ],
   [ // planets: ringed, striped giant, Earth-like
     (c) => { circle(0, 0, .8, c(52)); oval(-.25, -.25, .32, .2, c(70), .5); oval(.22, .3, .38, .17, c(36), -.3); g.strokeStyle = c(80); g.lineWidth = .1; g.beginPath(); g.ellipse(0, 0, 1.18, .3, -.35, -.25, Math.PI + .25); g.stroke(); },
-    (c) => { circle(0, 0, 1, c(62, 55)); for (const [y, w] of [[-.6, .72], [-.15, .95], [.33, .9], [.7, .6]]) line(-w, y, w, y, c(42, 55), .17); oval(.35, .33, .22, .14, c(78, 70)); },
+    (c) => { circle(0, 0, .95, '#c1502e'); for (const [x, y, r] of [[-.4, .3, .2], [.35, -.35, .15], [.3, .45, .12]]) circle(x, y, r, '#8f3820'); oval(0, -.82, .3, .1, '#fff'); oval(-.25, -.3, .4, .13, '#9c4126', .3); },
     () => { circle(0, 0, 1, '#2f7fe0'); oval(-.35, -.25, .42, .3, '#3fae4a', .6); oval(.3, .35, .35, .25, '#3fae4a', -.4); oval(.45, -.45, .2, .14, '#3fae4a'); oval(0, -.86, .42, .13, '#fff'); oval(-.15, .15, .5, .07, 'rgba(255,255,255,.7)', -.2); },
+  ],
+  [ // gas giants: striped with a great spot, ice blue, ringed
+    (c) => bands('#d9a066', '#a0623a', () => oval(.35, .35, .24, .15, '#c0392b')),
+    (c) => bands('#4f86f7', '#6fa8ff', () => { oval(-.3, -.3, .2, .11, '#dff'); oval(.25, .25, .17, .1, '#1f3f99'); }),
+    (c) => { g.save(); g.scale(.72, .72); bands('#e9d29a', '#c4a05c'); g.restore(); ring(0, 0, 1.22, .32, -.3, '#f3e2b3', .13); g.strokeStyle = '#e9d29a'; g.lineWidth = .13; g.beginPath(); g.arc(0, 0, .72, Math.PI * 1.05, Math.PI * 1.75); g.stroke(); },
   ],
   [ // stars: yellow, red giant, blue-white
     (c, spin) => { spikes('#ffb000', 12, .78, 1.08, spin * .5); circle(0, 0, .76, '#ffe34d'); circle(0, 0, .56, '#fff3a0'); },
@@ -334,6 +411,12 @@ const ART = [
     (c, spin) => web(c, spin, [[-.8, -.45], [0, -.9], [.82, -.4], [.7, .62], [-.15, .88], [-.88, .35]]),
     (c, spin) => web(c, spin, [[-.95, .1], [-.3, -.6], [.35, -.25], [.95, -.55], [.45, .7], [-.4, .5]]),
     (c, spin) => web(c, spin, [[0, -.95], [.9, .55], [-.9, .55]]),
+  ],
+  [ // other universes: bubbles full of galaxies
+    (c, spin) => bubble(c, spin, 0),
+    (c, spin) => bubble(c, spin, 1),
+    (c, spin) => bubble(c, spin, 2),
+    (c, spin) => bubble(c, spin, 3),
   ],
 ];
 
@@ -450,19 +533,82 @@ function radar() {
   }
 }
 
+function speech(words, y, size) {
+  g.font = `900 ${size}px system-ui,sans-serif`;
+  const w = Math.min(W - 24, g.measureText(words).width + size * 1.4), h = size * 1.8, x = (W - w) / 2;
+  g.fillStyle = '#fff'; g.beginPath(); g.roundRect(x, y - h / 2, w, h, h / 2); g.fill();
+  shape('#fff', [W / 2 - 14, y + h / 2 - 2, W / 2 + 14, y + h / 2 - 2, W / 2, y + h / 2 + 22]);
+  g.fillStyle = '#20103a'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(words, W / 2, y, w - 20);
+}
+function finaleFace(t) {
+  const R = Math.min(W, H) * .3;
+  const sick = clamp((t - T.rumble) / 2, 0, 1), barfing = t >= T.barf && t < T.stop, after = t >= T.stop;
+  const burping = t >= T.burp && t < T.burp + 1.1;
+  const shake = burping || barfing ? 9 : t >= T.rumble && t < T.barf ? 2 + sick * 4 : 0;
+  const x = W / 2 + rand(-shake, shake), y = H * .42 + rand(-shake, shake) * .5;
+  const grow = .25 + .75 * clamp(t / .8, 0, 1), puff = t >= T.hold && t < T.barf ? 1 + (t - T.hold) * .14 : 1;
+  g.save(); g.translate(x, y); g.scale(R * grow * puff, R * grow / Math.sqrt(puff));
+  const hue = 195 - 105 * sick;                    // turns green
+  const c = (light, sat = 75) => `hsl(${hue},${sat}%,${light}%)`;
+  bubble(c, t, 1);                                 // you are a universe
+  circle(0, 0, .72, c(62));
+  for (const side of [-1, 1]) {
+    circle(side * .28, -.18, .2, '#fff');
+    if (barfing) { line(side * .42, -.3, side * .15, -.18, '#123', .08); line(side * .42, -.06, side * .15, -.18, '#123', .08); circle(side * .28, -.18, .2, c(62)); line(side * .45, -.32, side * .14, -.18, '#123', .09); line(side * .45, -.04, side * .14, -.18, '#123', .09); }
+    else if (sick > .3) { const a = t * 6 * side; circle(side * .28 + Math.cos(a) * .07, -.18 + Math.sin(a) * .07, .075, '#000'); line(side * .5, -.42, side * .08, -.52 + .1 * sick, '#123', .07); }
+    else circle(side * .28, -.16, .1, '#000');
+  }
+  if (barfing) oval(0, .36, .42, .34, '#2a0a10');
+  else if (burping) { oval(0, .34, .3, .3 + Math.sin(t * 40) * .04, '#2a0a10'); oval(0, .49, .17, .09, '#e0607a'); }
+  else if (puff > 1) { circle(-.5, .2, .22, c(68)); circle(.5, .2, .22, c(68)); line(-.14, .35, .14, .35, '#123', .09); }
+  else if (sick > .2 || after) { g.strokeStyle = '#123'; g.lineWidth = .08; g.beginPath(); for (let i = 0; i <= 16; i++) g.lineTo(-.32 + i * .04, .34 + Math.sin(i * 1.3 + t * 7) * .06); g.stroke(); }
+  else { g.strokeStyle = '#123'; g.lineWidth = .09; g.beginPath(); g.arc(0, .16, .34, .25, Math.PI - .25); g.stroke(); }
+  if (sick > .6 && !barfing) oval(.6, -.45 + (t % 1) * .25, .06, .11, '#aee6ff');   // sweat drop
+  g.restore();
+}
+// Words go on top of the mess so they can always be read.
+function finaleWords(t) {
+  const R = Math.min(W, H) * .3, x = W / 2, y = H * .42;
+  const burping = t >= T.burp && t < T.burp + 1.1, barfing = t >= T.barf && t < T.stop, after = t >= T.stop;
+  if (burping) { speech('BUUURRRP!', H * .14, 34); for (let i = 0; i < 5; i++) { const k = (t - T.burp + i * .15) % 1; circle(x + Math.sin(i * 2) * R * k, y + R * .35 - k * R * 1.6, 6 + k * 16, `rgba(190,255,150,${.5 * (1 - k)})`); } }
+  if (t >= T.won && t < T.rumble) speech('I won!', H * .14, 40);
+  if (t >= T.rumble && t < T.hold) text('grrrrrgle…', W / 2 + Math.sin(t * 20) * 6, y + R * 1.3, 32, '#b6ff7a');
+  if (t >= T.hold && t < T.barf) speech('uh oh…', H * .14, 32);
+  if (barfing) text('BLAAAARGH!', W / 2 + rand(-6, 6), H * .12 + rand(-6, 6), 46, '#c6ff3d');
+  if (after) speech(t < T.stop + .8 ? '…' : 'Oops.', H * .14, 32);
+}
+function finaleMess() {
+  if (!show) return;
+  for (const p of show.splats) {
+    const color = `hsla(${p.hue},70%,46%,.88)`;
+    line(p.x, p.y, p.x, p.y + p.drip, color, p.r * .28); circle(p.x, p.y + p.drip, p.r * .2, color);
+    circle(p.x, p.y, p.r * .72, color);
+    for (let i = 0; i < 6; i++) circle(p.x + Math.cos(p.seed + i) * p.r * .8, p.y + Math.sin(p.seed + i) * p.r * .8, p.r * (.18 + (i % 3) * .08), color);
+    circle(p.x - p.r * .2, p.y - p.r * .2, p.r * .14, 'rgba(255,255,200,.5)');
+  }
+  const m = vomitSpot();
+  for (const b of show.bits) {
+    const k = b.age / b.life, grow = k * k;                       // rushes toward you
+    const x = m.x + b.dx * W * 1.1 * grow, y = m.y + b.dy * H * 1.1 * grow, r = Math.min(W, H) * (.02 + .17 * grow) * b.size;
+    if (b.goo) { circle(x, y, r * .8, `hsl(${62 + b.hue % 40},70%,48%)`); circle(x - r * .25, y - r * .25, r * .2, '#eef9a0'); }
+    else creature(x, y, r, b.type, b.hue, b.spin, null, b.look);
+  }
+}
+
 function draw() {
   g.fillStyle = STAGES[stage].bg; g.fillRect(0, 0, W, H);
-  firstPerson ? firstView() : topView();
+  if (state === 'finale') { finaleFace(show.t); finaleMess(); finaleWords(show.t); return; }
+  if (state === 'won') { finaleFace(T.card); finaleMess(); } else firstPerson ? firstView() : topView();
   if (stick) { circle(stick.x0, stick.y0, 46, 'rgba(255,255,255,.12)'); const [dx, dy] = stickVector(); circle(stick.x0 + dx * 46, stick.y0 + dy * 46, 22, 'rgba(255,255,255,.4)'); }
 
-  if (state !== 'ready') {
+  if (state !== 'ready' && state !== 'won') {
     text(`⏱ ${timeText(clock)}`, 12, 22, 22, '#fff', 'left');
     text(`Score ${score().toLocaleString('en-US')}`, W - 12, 22, 22, '#ffd23f', 'right');
     text(`${STAGES[stage].name} · ${realSize()}`, W / 2, 52, 16);
     const part = stage === LAST ? finals / FINALS_TO_WIN : grow, bw = Math.min(360, W - 32), bx = (W - bw) / 2;
     g.fillStyle = 'rgba(0,0,0,.45)'; g.fillRect(bx, 66, bw, 12);
     g.fillStyle = '#7CFF6B'; g.fillRect(bx, 66, bw * clamp(part, 0, 1), 12);
-    text(stage === LAST ? `Superclusters eaten: ${finals} / ${FINALS_TO_WIN}` : `Next: ${STAGES[stage + 1].name}`, W / 2, 92, 14);
+    text(stage === LAST ? `Universes eaten: ${finals} / ${FINALS_TO_WIN}` : `Next: ${STAGES[stage + 1].name}`, W / 2, 92, 14);
   }
   if (state === 'play' && banner.t > 0) text(banner.text, W / 2, H * .3, 28, '#ffd23f');
   if (state === 'ready') {
@@ -470,9 +616,9 @@ function draw() {
     text('Tap Start', W / 2, H * .76, 24);
   }
   if (state === 'won') {
-    g.fillStyle = 'rgba(0,0,0,.55)'; g.fillRect(0, 0, W, H);
+    g.fillStyle = 'rgba(0,0,0,.45)'; g.fillRect(0, 0, W, H);
     text('YOU ATE EVERYTHING!', W / 2, H * .36, 36, '#ffd23f');
-    text(`Time ${timeText(clock)}  ·  Best ${timeText(load('eatBest2', clock))}`, W / 2, H * .36 + 48, 22);
+    text(`Time ${timeText(clock)}  ·  Best ${timeText(load('eatBest3', clock))}`, W / 2, H * .36 + 48, 22);
     text(`Score ${score().toLocaleString('en-US')}`, W / 2, H * .36 + 82, 22);
   }
 }
@@ -510,13 +656,18 @@ function noise(from, to, dur, level = .2, delay = 0) { if (live()) burstNoise(fr
 const run = (list, type, level, gap, dur) => list.forEach((f, i) => tone(f, f, dur, type, level, i * gap));
 const sfx = {
   // Bites sound deeper the bigger you are.
-  eat:    () => { const f = 520 - stage * 27 + Math.random() * 90; tone(f, f * 2.1, .09, 'triangle', .2); noise(2200, 500, .07, .18); },
+  eat:    () => { const f = 520 - stage * 21 + Math.random() * 90; tone(f, f * 2.1, .09, 'triangle', .2); noise(2200, 500, .07, .18); },
   feast:  () => { noise(1600, 200, .25, .4); run([392, 523, 784], 'square', .09, .07, .12); },
   ouch:   () => { tone(400, 60, .5, 'square', .16); tone(120, 40, .5, 'sine', .35); noise(900, 120, .4, .4); },
   warn:   () => [0, .18].forEach(d => tone(160, 120, .12, 'sawtooth', .12, d)),
   growl:  () => { tone(85, 55, .35, 'sawtooth', .14); noise(300, 90, .35, .25); },
   evolve: () => { noise(200, 5000, .7, .2); run([523, 659, 784, 1047, 1319], 'triangle', .2, .09, .22); },
   start:  () => run([392, 523, 659, 784], 'square', .09, .08, .14),
+  burp:   () => { if (!live()) return; const t = audio.currentTime; for (let i = 0; i < 16; i++) { const f = 150 - i * 5 + (i % 2) * 35; note(f, f * .8, .09, 'sawtooth', .28, t + i * .055); } noise(500, 180, .9, .25); },
+  rumble: () => { if (!live()) return; const t = audio.currentTime; for (let i = 0; i < 14; i++) { const f = 55 + Math.random() * 60; note(f, f * (Math.random() < .5 ? 1.8 : .6), .16, 'sawtooth', .2, t + i * .09); } noise(220, 90, 1.3, .4); },
+  gulp:   () => { tone(130, 420, .25, 'sine', .3); tone(110, 380, .25, 'sine', .3, .4); },
+  barf:   () => { noise(1400, 180, 1.2, .7); tone(320, 70, 1.1, 'sawtooth', .22); for (let i = 0; i < 10; i++) noise(700 + Math.random() * 900, 200, .12, .3, i * .11); },
+  splat:  () => { noise(900, 150, .14, .3); tone(180, 60, .1, 'sine', .2); },
   swap:   () => { noise(500, 3500, .2, .25); tone(400, 900, .18, 'sine', .12); },
   win:    () => run([523, 659, 784, 1047, 784, 1047, 1319, 1568], 'square', .1, .15, .28),
 };
@@ -545,7 +696,7 @@ function music() {
     if (step % 2 === 0) { const f = hz(chord[0] - 12 + key + (step === 4 ? 7 : 0)); note(f, f, length * 1.7, 'triangle', .13, nextBeat); }
     if (step === 0) for (const n of chord) { const f = hz(n + key); note(f, f, length * 7.5, 'sine', .028, nextBeat); }
     const m = TUNES[Math.floor(beat / 32) % 2][beat % 32];
-    if (m !== null) { const f = hz(m + key); note(f, f, length * 1.4, stage > 8 ? 'sine' : 'square', stage > 8 ? .07 : .028, nextBeat); }
+    if (m !== null) { const f = hz(m + key); note(f, f, length * 1.4, stage > 10 ? 'sine' : 'square', stage > 10 ? .07 : .028, nextBeat); }
     if (step % 2) burstNoise(7000, 6000, .04, danger ? .12 : .05, nextBeat);
     if (danger && step % 4 === 0) note(110, 45, .14, 'sine', .28, nextBeat);
     beat++; nextBeat += length;
@@ -627,7 +778,7 @@ const viewLabel = () => $('view').textContent = firstPerson ? 'View: 1st person'
 $('view').onclick = () => { firstPerson = !firstPerson; save('eatFirstPerson', firstPerson); viewLabel(); stick = null; startAudio(); sfx.swap(); $('view').blur(); };
 viewLabel();
 $('start').onclick = () => {
-  startAudio(); newGame(); state = 'play'; beat = 0; sfx.start(); stick = null;
+  startAudio(); window.speechSynthesis?.cancel(); show = null; newGame(); state = 'play'; beat = 0; sfx.start(); stick = null;
   $('start').textContent = 'Restart'; $('board').hidden = true; $('boardbtn').textContent = 'TiltaGo ▾'; $('status').hidden = true;
   $('start').blur();
 };
