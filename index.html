@@ -39,6 +39,7 @@
     <option value="eat">Eat Everything!</option>
   </select>
   <button id="tv" class="alt">Full screen</button>
+  <button id="view" class="alt">View: behind</button>
   <button id="touch" class="alt">Touch: off</button>
   <button id="mute" class="alt">Sound: on</button>
   <button id="boardbtn" class="alt" aria-expanded="false">TiltaGo ▾</button>
@@ -847,7 +848,8 @@ function starScene() {
     quad(band ? '#2a2150' : '#342a61', x(a), y(a), w(a), x(b), y(b), w(b));
   }
   const pw = kartSize() * W;
-  kart(W/2, H * .9, pw, me.color, readInput().steer, true, 'deer', false);
+  if (firstPerson) cockpit(readInput().steer);
+  else kart(W/2, H * .9, pw, me.color, readInput().steer, true, 'deer', false);
 }
 // The way in, drawn at the roadside.
 function gate(at) {
@@ -1285,9 +1287,10 @@ function path(u) {
   return {x, y: loopR * (1 - Math.cos(turn)), z: loopR * Math.sin(turn), turn};
 }
 function loopScene() {
-  const mine = me.d % LAP - loopStart, from = mine - CAMH * DEPTH, eye = path(from);
+  const back = firstPerson ? EYE_BACK : CAMH * DEPTH, high = firstPerson ? EYE_H : CAMH;
+  const mine = me.d % LAP - loopStart, from = mine - back, eye = path(from);
   const sin = Math.sin(eye.turn), cos = Math.cos(eye.turn);
-  const cam = {x: eye.x + me.x * ROAD, y: eye.y + CAMH * cos, z: eye.z - CAMH * sin};
+  const cam = {x: eye.x + me.x * ROAD, y: eye.y + high * cos, z: eye.z - high * sin};
   const see = (x, y, z) => {                        // a point in the world to a spot on screen
     const dy = y - cam.y, dz = z - cam.z, depth = dz * cos + dy * sin, k = DEPTH / depth;
     return {depth, x: W/2 + k * (x - cam.x) * W/2, y: H/2 - k * (dy * cos - dz * sin) * H/2, w: k * ROAD * W/2, up: k * H/2};
@@ -1335,8 +1338,9 @@ function loopScene() {
   }
   things.sort((p, q) => q.depth - p.depth).forEach(o => o.paint());
 
-  const pw = W * kartSize(), my = H - H * .05;
-  kart(W/2, my, pw, me.color, state === 'race' ? readInput().steer : 0, me.boost > 0, 'deer');
+  const pw = W * kartSize(), my = H - H * .05, steer = state === 'race' ? readInput().steer : 0;
+  if (firstPerson) cockpit(steer);
+  else kart(W/2, my, pw, me.color, steer, me.boost > 0, 'deer');
   hud();
 }
 // A shaggy blue yak with curly horns and a Santa hat. (x, y) is the ground under it, s its size.
@@ -1606,6 +1610,31 @@ function yetiBody(x, y, s, hand, tasting, yuck) {
   g.beginPath(); g.moveTo(x + .7 * s, y - 1.6 * s); g.lineTo(x + 1.15 * s, y - .8 * s); g.stroke();
   disc(dark, hand.x, hand.y, .28 * s);
 }
+// 1st person: you sit in the kart. The camera is just behind your nose and low down.
+let firstPerson = load('firstPerson', false);
+const EYE_BACK = 300, EYE_H = 620;
+// What you see of your own kart: front wheels, nose, steering wheel and your two mittens.
+function cockpit(steer) {
+  const u = Math.min(W * .5, H * .34), shake = me.v > 500 ? Math.sin(performance.now() / 35) * u * .006 : 0;
+  g.save(); g.translate(W/2, H + shake);
+  if (me.spin) g.rotate(Math.sin(me.spin * 14) * .25);
+  g.scale(u, u);
+  const box = (c, x, y, w, h, r = .08) => { g.fillStyle = c; g.beginPath(); g.roundRect(x, y, w, h, r); g.fill(); };
+  for (const k of [-1, 1]) {                        // front wheels turn with you
+    g.save(); g.translate(k * .9, -.3); g.rotate(steer * .25); box('#15151f', -.14, -.27, .28, .6, .1); g.restore();
+    face('#555b80', [[k * .45, -.2], [k * .8, -.33], [k * .8, -.25], [k * .45, -.08]]);
+  }
+  const nose = me.surf ? '#d6f6ff' : me.color;
+  face(nose, [[-.8, 0], [-.3, -.55], [.3, -.55], [.8, 0]]);
+  face('#ffffff55', [[-.09, 0], [-.05, -.55], [.05, -.55], [.09, 0]]);
+  box('#2b2f52', -.75, -.16, 1.5, .3);
+  g.translate(0, -.13); g.rotate(steer * .9);
+  g.strokeStyle = '#15151f'; g.lineWidth = .09; g.beginPath(); g.arc(0, 0, .34, 0, 7); g.stroke();
+  g.lineWidth = .05; g.beginPath(); g.moveTo(-.34, 0); g.lineTo(.34, 0); g.moveTo(0, 0); g.lineTo(0, .34); g.stroke();
+  disc('#ffd23f', 0, 0, .08);
+  for (const k of [-1, 1]) { box('#eef2ff', k * .34 - .06, .03, .12, .18, .04); disc('#a9713f', k * .34, -.02, .095); }
+  g.restore();
+}
 // A kart seen from behind. (x, y) is the ground under it, w is half its width.
 function kart(x, y, w, color, lean = 0, flame = false, hat = 'elf', heavy = false) {
   g.save(); g.translate(x, y); g.scale(w, w); g.rotate(lean * .15);
@@ -1846,8 +1875,12 @@ function draw() {
   }
 
   // project the road slices ahead of the camera
-  const air = airAt(me.d) + popHeight(me) + flyHeight(me), camY = CAMH + air * 500;
-  const camZ = me.d - CAMH * DEPTH, base = Math.floor(camZ / SEG);
+  // Grabbed or swallowed: step outside so you can see what has got you.
+  const gulped = (me.d % LAP) / SEG > pullAt && (me.d % LAP) / SEG < wormAt;
+  const inside = firstPerson && !me.held && !me.ufo && !gulped, back = inside ? EYE_BACK : CAMH * DEPTH;
+  const air = airAt(me.d) + popHeight(me) + flyHeight(me);
+  const camY = (inside ? EYE_H + (hop(me.spin) + tossed(me)) * 700 : CAMH) + air * 500;
+  const camZ = me.d - back, base = Math.floor(camZ / SEG);
   const part = camZ / SEG - base, pts = [];
   let bend = 0, step = -track[((base % N) + N) % N].curve * part;
   for (let n = 0; n <= DRAW; n++) {
@@ -1956,7 +1989,7 @@ function draw() {
   // Where a spot `rel` units ahead of me lands on screen (null if out of view).
   const spot = rel => {
     const k = (me.d + rel - base * SEG) / SEG, n = Math.floor(k), t = k - n;
-    if (n < 0 || n >= DRAW || rel < -500) return null;
+    if (n < 0 || n >= DRAW || rel < -500 || (inside && (n < 1 || rel + back < 260))) return null;
     const q = pts[n], r = pts[n + 1], mix = key => q[key] + (r[key] - q[key]) * t;
     return {x: mix('x'), y: mix('y'), w: mix('w'), up: mix('up')};
   };
@@ -2181,12 +2214,13 @@ function draw() {
   }
 
   const pw = W * kartSize() * (1 - .15 * tip);
-  if (air) { g.fillStyle = '#0008'; g.beginPath(); g.ellipse(W/2, H - H * .05, pw * Math.max(.35, 1.1 - air * .35), pw * .2, 0, 0, 7); g.fill(); }
+  if (air && !inside) { g.fillStyle = '#0008'; g.beginPath(); g.ellipse(W/2, H - H * .05, pw * Math.max(.35, 1.1 - air * .35), pw * .2, 0, 0, 7); g.fill(); }
   const my = H - H * .05 - ((airAt(me.d) + popHeight(me)) * .17 + flyHeight(me) * .11) * H;   // stay on screen while flying
-  if (me.surf) surfboard(W/2, my, pw * 1.9);
+  if (me.surf && !inside) surfboard(W/2, my, pw * 1.9);
   if (rocketing(me)) rocket(W/2, my, pw);
   const inHole = (me.d % LAP) / SEG, sucked = inHole < wormAt ? clamp((inHole - pullAt) / (wormAt - pullAt - 15), 0, 1) : 0;
-  if (sucked > 0) {                                // stretched like spaghetti, spinning into the dark
+  if (inside) cockpit(state === 'race' ? readInput().steer : 0);
+  else if (sucked > 0) {                           // stretched like spaghetti, spinning into the dark
     const y = my + (H * .34 - my) * sucked * sucked, size = 1 - .93 * sucked;
     g.save(); g.translate(W/2 + Math.sin(sucked * 14) * W * .12 * (1 - sucked), y); g.rotate(sucked * sucked * 14);
     g.scale(size * (1 - .4 * sucked), size * (1 + 1.6 * sucked)); g.translate(-W/2, -y);
@@ -2403,6 +2437,9 @@ canvas.onpointerup = e => {
   else if (now - f.at < 300) flick = {...g, until: now + (g.gas ? 220 : 320)};
 };
 canvas.onpointercancel = e => fingers.delete(e.pointerId);
+const viewLabel = () => $('view').textContent = firstPerson ? 'View: 1st person' : 'View: behind';
+$('view').onclick = () => { firstPerson = !firstPerson; save('firstPerson', firstPerson); viewLabel(); };
+viewLabel();
 const touchLabel = () => $('touch').textContent = touchOn ? 'Touch: on' : 'Touch: off';
 $('touch').onclick = () => { touchOn = !touchOn; save('touch', touchOn); touchLabel(); };
 touchLabel();

@@ -6,6 +6,7 @@ A Christmas kart race from Mercury out past the Milky Way and home again. In the
 
 - **TiltaGo balance board:** open the game in Chrome on a phone, tablet or computer with Bluetooth, open the **TiltaGo** menu, tap **Connect board**, and lean to steer. Disconnect the board from other apps first.
 - **Phone or tablet:** tilt, swipe (sideways to steer, up to boost, down to slow) or use the on-screen buttons.
+- **View:** tap **View** to switch between the camera behind your kart and 1st person, from the driver's seat.
 - **Multiplayer:** one player taps **Multiplayer**, then **Host a game**; up to three others join with the code.
 
 ## More games
